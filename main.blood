@@ -209,6 +209,16 @@ priv fn run_event(state: u64, ev: u64, arg: u64, sender: u64, args: u64) -> i32 
     if data != 0 { s.own_drag = true }
     let hwnd = s.hwnd
     s.drag = 0
+    if s.classic == 1 && s.title_next {
+        s.classic = 0
+        s.title_next = false
+        let entries = winda.app.title_menu(s)
+        let at = s.menu_at
+        s.menu_at = 0
+        std.hot.box_put(state, move s)
+        let pick = winda.shell.plain_menu(entries, hwnd, at)
+        return if pick != 0 { run_event(state, winda.app.EV_ACT, pick, 0, 0) } else { hr }
+    }
     let items: Vec<u64> = if s.classic == 1 { winda.app.menu_items(s) } else { [] }
     let extra = if s.classic == 1 { winda.app.menu_extra(mut s) } else { [] }
     let menu_at = s.menu_at

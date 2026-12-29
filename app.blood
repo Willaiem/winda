@@ -74,6 +74,9 @@ const DESCENDING: u64 = 51
 const MODE: u64 = 60
 const SHOW_HIDDEN: u64 = 70
 const SHOW_NAV: u64 = 152
+const FIT: u64 = 180
+const FIT_ALL: u64 = 181
+const COL_SHOW: u64 = 182
 const COMPACT: u64 = 153
 const SHOW_EXTENSIONS: u64 = 154
 const SELECT_ALL: u64 = 71
@@ -237,6 +240,8 @@ pub struct State {
     tall: Vec<u64> = []
     across: u64 = 1
     tile_w: f64 = 0.0
+    /// Icon views with groups: how many tiles each group shows.
+    group_counts: Vec<u64> = []
     letters: Map<str, u64> = Map.new()
     /// The ticks left to wait for the tiles of an icon view.
     await_tiles: u64 = 0
@@ -301,6 +306,9 @@ pub struct State {
     pub classic: u64 = 0
     /// Where the classic menu opens, as a screen point. 0 is at the pointer.
     pub menu_at: u64 = 0
+    /// The column whose title was right-clicked, counted from 1, and whether its menu opens next.
+    title_on: u64 = 0
+    pub title_next: bool = false
     /// Ticks until the new column widths are saved, so that a drag saves once.
     save_in: u64 = 0
     search_todo: Vec<u64> = []
@@ -1103,9 +1111,11 @@ priv fn fill_head(mut s: State, container: u64, g: u64) needs { std.Unsafe, Os }
     let r = winda.ui.get(container, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
     let first = item_at(s, 0) == HEAD + g
     for i in 0..5 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
-    for i in 6..9 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
+    for i in 6..13 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
     let h = winda.ui.child(r, 5)
     winda.ui.show(h, true)
+    // The first title is 1 pixel higher than the middle of its row, and the others 1 pixel lower.
+    margins(h, -8.0, if first { -2.0 } else { 2.0 }, 0.0)
     let arrow = winda.ui.child(h, 0)
     let name = winda.ui.child(h, 1)
     winda.ui.set_s(arrow, winda.api.FONT_ICON, winda.api.FONT_ICON_PUT_GLYPH, if s.closed.contains(s.groups[g]) { "\u{E76C}" } else { "\u{E70D}" })
@@ -1120,6 +1130,14 @@ priv fn fill_head(mut s: State, container: u64, g: u64) needs { std.Unsafe, Os }
 
 priv fn height(obj: u64, h: f64) needs { std.Unsafe, Os } { winda.ui.set_f(obj, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, h) }
 
+/// How far a group title is moved from where the grid puts it: left, top, right, bottom.
+priv fn group_place(m: u64, first: bool) -> str {
+    if m == TILES { return if first { "-8,0,0,-1" } else { "-8,-3,0,-1" } }
+    if m == SMALL { return "-8,0,0,-1" }
+    if m == CONTENT { return if first { "-8,-2,0,1" } else { "-8,2,0,1" } }
+    if first { if m == MEDIUM { "-6,0,0,0" } else { "-4,0,0,0" } } else if m == MEDIUM { "-6,-1,0,0" } else { "-4,-1,0,0" }
+}
+
 /// Shows the groups in an icon view. The data context of a header is its number.
 priv fn group_tiles(mut s: State) needs { std.Unsafe, Os } {
     let own = winda.ui.items(s.tiles)
@@ -1128,9 +1146,11 @@ priv fn group_tiles(mut s: State) needs { std.Unsafe, Os } {
     let holder = winda.ui.load("<ItemsControl/>") ?? 0
     let groups = winda.ui.items(holder)
     let row: u64 = 0
+    s.group_counts = []
     for name in s.groups {
+        let before = row
         let shut = s.closed.contains(name)
-        let g = winda.ui.load(winda.view.group(name, shut, s.dark)) ?? 0
+        let g = winda.ui.load(winda.view.group(name, shut, group_place(mode(s), s.group_els.len() == 0), s.dark)) ?? 0
         let head = winda.ui.box_index(HEAD + s.group_els.len())
         winda.ui.set(g, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_DATA_CONTEXT, head)
         winda.sys.release(head)
@@ -1141,6 +1161,7 @@ priv fn group_tiles(mut s: State) needs { std.Unsafe, Os } {
             winda.sys.release(b)
             row += 1
         }
+        s.group_counts.push(row - before)
         winda.sys.release(v)
         winda.ui.append(groups, g)
         s.group_els.push(g)
@@ -1284,7 +1305,7 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
         let h = winda.ui.child(r, 5)
         winda.ui.show(h, false)
         winda.sys.release(h)
-        for i in 6..9 { let c = winda.ui.child(r, i); winda.ui.show(c, i - 2 < s.cols.len()); winda.sys.release(c) }
+        for i in 6..13 { let c = winda.ui.child(r, i); winda.ui.show(c, i - 2 < s.cols.len()); winda.sys.release(c) }
         let tall = if s.compact { 21.0 } else { 32.0 }
         height(container, tall)
         height(r, tall)
@@ -1302,7 +1323,7 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
             winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_CHARACTER_SPACING, if digits { 0xFFFFFFE6 } else { 0 })
             let right = id == winda.shell.COL_SIZE || id == winda.shell.COL_PACKED
             winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_TEXT_ALIGNMENT, if right { 2 } else { 1 })
-            pad(c, if right { 0.0 } else { 6.0 }, 8.0)
+            pad(c, if right { 0.0 } else { 6.0 }, if right { 8.0 } else { 6.0 })
             winda.ui.width(c, s.cols[i].w)
             winda.sys.release(c)
         }
@@ -1350,7 +1371,7 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
         if m == CONTENT {
             let low = std.text.lower(s.items[n].name)
             let line = winda.ui.child(r, 7)
-            winda.ui.show(line, n > 0)
+            winda.ui.show(line, !ends_group(s, n))
             winda.sys.release(line)
             let dims = if s.items[n].folder { "" } else { winda.shell.shown(item, winda.shell.COL_DIMENSIONS) }
             // Text files show no type, and pictures show it in the middle, over their dimensions.
@@ -1368,6 +1389,17 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
     winda.sys.release(name)
     winda.sys.release(img)
     winda.sys.release(r)
+}
+
+/// Whether an item is the last of its group, or of the folder.
+priv fn ends_group(s: State, n: u64) -> bool {
+    if s.group == 0 { return n + 1 == s.items.len() }
+    let sum: u64 = 0
+    for c in s.group_counts {
+        sum += c
+        if c > 0 && s.rows[sum - 1] == n { return true }
+    }
+    false
 }
 
 /// Fills a label and its value, or hides both when there is no value.
@@ -1522,17 +1554,25 @@ priv fn tile_width(s: State, m: u64) -> f64 needs { std.Unsafe, Os } {
     let room = std.num.max(winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 13.0, 200.0)
     if m == LIST { return s.list_w }
     if m == TILES { return 254.0 }
-    if m == CONTENT { return room - 1.0 }
+    if m == CONTENT {
+        // A scroll bar takes 17.
+        let high = 48.0 * (if s.group != 0 { s.group_counts.fold(0, { x, y => x + y }) } else { s.items.len() }).to_f64() + 32.0 * (if s.group != 0 { s.groups.len().to_f64() } else { 0.0 })
+        return room - (if high > winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT) { 18.0 } else { 1.0 })
+    }
     if m == SMALL { return 309.0 }
     if s.tall.len() > 0 { return s.tile_w }
     let px = tile_px(m)
     if m == EXTRA_LARGE { room -= 1.0 }
     let w = least_wide(px)
-    if s.group != 0 { return if px > 90.0 { px + 16.0 } else { px + 28.0 } }
     let cols = (room / w).to_u64()
     if cols == 0 { return w }
     let rows = (s.items.len() + cols - 1) / cols
-    let tall = rows.to_f64() * (px + 21.0) > winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
+    let high = rows.to_f64() * (px + 21.0)
+    if s.group != 0 {
+        high = 0.0
+        for n in s.group_counts { high += 30.0 + ((n + cols - 1) / cols).to_f64() * (px + 21.0) }
+    }
+    let tall = high > winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
     // A scroll bar takes 17.
     let left = if tall { room - 17.0 } else { room }
     let n = std.num.max((left / w).to_u64(), 1)
@@ -2599,6 +2639,15 @@ priv fn on_screen(s: State, point: u64) -> u64 needs { std.Unsafe, Os } {
 }
 
 /// The right-click menu: a row of icons and a list, as in Windows 11, or the classic one where File Explorer opens that.
+/// Where the pointer is on the screen.
+priv fn pointer_at() -> u64 needs { std.Unsafe, Os } {
+    let c = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Api.cursor_pos(c)
+    let at = winda.sys.r64(c)
+    winda.sys.Api.free(c)
+    at
+}
+
 priv fn context(mut s: State, args: u64) needs { std.Unsafe, Os } {
     let under: Option<u64> = if args == 0 { .None } else { hit(s, args) }
     if args == 0 {
@@ -2606,15 +2655,23 @@ priv fn context(mut s: State, args: u64) needs { std.Unsafe, Os } {
     } else if under is .Some(n) {
         if n < s.items.len() && !selected(s).contains(n) { select(mut s, [n]); status(s) }
     } else { select(mut s, []); status(s) }
+    if args != 0 && mode(s) == DETAILS {
+        let a = winda.sys.cast(args, winda.api.RIGHT_TAPPED_ROUTED_EVENT_ARGS) ?? 0
+        let files = winda.sys.cast(el(s, "Files"), winda.api.UI_ELEMENT) ?? 0
+        let p = pair(winda.sys.get1(a, winda.api.RIGHT_TAPPED_ROUTED_EVENT_ARGS_GET_POSITION, files) ?? 0)
+        winda.sys.release(files)
+        winda.sys.release(a)
+        if p.1 < 25.0 {
+            let x = p.0 + s.list_x
+            for i in 0..s.cols.len() {
+                if x < s.cols[i].w { s.title_on = i + 1; s.title_next = true; s.classic = 2; s.menu_at = pointer_at(); return }
+                x -= s.cols[i].w
+            }
+        }
+    }
     if winda.shell.old_menus() {
         // The menu takes a while to build, and the pointer may move on until then.
-        s.menu_at = if args == 0 { on_screen(s, key_point(s)) } else {
-            let c = winda.sys.Api.calloc(1, 8)
-            let _ = winda.sys.Api.cursor_pos(c)
-            let at = winda.sys.r64(c)
-            winda.sys.Api.free(c)
-            at
-        }
+        s.menu_at = if args == 0 { on_screen(s, key_point(s)) } else { pointer_at() }
         s.classic = 2
         return
     }
@@ -2820,6 +2877,9 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
     if a == CUSTOMIZE { winda.shell.customize(winda.shell.path(s.folder), s.pl, s.hwnd); return }
     if a >= NEW_ITEM { create_from_menu(mut s, a - NEW_ITEM); return }
     if a >= MODE && a < MODE + 8 { set_mode(mut s, a - MODE); return }
+    if a == FIT { let i = s.title_on - 1; fit_col(mut s, i); cols_changed(mut s); return }
+    if a == FIT_ALL { for i in 0..s.cols.len() { fit_col(mut s, i) }; cols_changed(mut s); return }
+    if a >= COL_SHOW && a < COL_SHOW + 8 { show_col(mut s, SORTS[a - COL_SHOW]); cols_changed(mut s); return }
     if a >= SORT_COL && a < SORT_COL + 8 { let c = SORTS[a - SORT_COL]; if c != s.sort { sort_by(mut s, c) }; return }
     if a >= GROUP_COL && a < GROUP_COL + 8 { group_by(mut s, SORTS[a - GROUP_COL]); return }
     if a >= FILTER_BY && a < FILTER_BY + 7 { s.filter = a - FILTER_BY; fill_home(mut s); return }
@@ -2915,6 +2975,47 @@ priv fn launch(file: str, params: str) needs { std.Unsafe, Os } {
     winda.sys.Api.free(f)
 }
 
+/// The columns on screen, and the one in use when it is not among them, as File Explorer lists them.
+priv fn shown_cols(s: State, mut out: Vec<winda.shell.Extra>, base: u64, on: u32) {
+    let ids = [c.id for c in s.cols]
+    if on != 0 && !ids.contains(on) { ids.push(on) }
+    for id in ids { for i in 0..SORTS.len() { if SORTS[i] == id { out.push(extra(1, title(s, id), base + i, on == id)) } } }
+}
+
+/// The menu of a column title.
+pub fn title_menu(s: State) -> Vec<winda.shell.Extra> {
+    let out = [extra(0, t(s, "&Size Column to Fit", "&Dopasuj rozmiar kolumny"), FIT, false), extra(0, t(s, "Size &All Columns to Fit", "D&opasuj rozmiar wszystkich kolumn"), FIT_ALL, false), extra(0, "", 0, false)]
+    for i in 0..SORTS.len() {
+        let on = s.cols.any({ c => c.id == SORTS[i] })
+        out.push(winda.shell.Extra { depth: 0, text: title(s, SORTS[i]), id: COL_SHOW + i, on, gray: i == 0 })
+    }
+    out
+}
+
+/// Makes a column as wide as its longest text.
+priv fn fit_col(mut s: State, i: u64) needs { std.Unsafe, Os } {
+    if i >= s.cols.len() { return }
+    let id = s.cols[i].id
+    let texts: Vec<str> = []
+    for n in 0..s.items.len() { texts.push(if i == 0 { shown_name(s, n) } else if id == winda.shell.COL_SIZE && s.items[n].folder { "" } else { winda.shell.shown(s.items[n].item, id) }) }
+    let own = widest(texts) + (if i == 0 { 46.0 } else { 14.0 })
+    s.cols[i].w = std.num.max(std.num.max(own, text_width(title(s, id)) + 28.0), 80.0)
+}
+
+/// Shows a column at the end, or takes it away.
+priv fn show_col(mut s: State, id: u32) needs { std.Unsafe, Os } {
+    if s.cols.any({ c => c.id == id }) { s.cols = [Col { id: c.id, w: c.w } for c in s.cols if c.id != id] } else {
+        s.cols.push(Col { id, w: match id { 12 => 113.0, 14 => 119.0, 4 => 80.0, 1004 => 72.0, 1005 => 88.0, _ => 160.0 } })
+    }
+}
+
+priv fn cols_changed(mut s: State) needs { std.Unsafe, Os } {
+    save_look(s)
+    header(s)
+    refill(mut s)
+    s.redraw = true
+}
+
 /// What File Explorer adds to the classic menu of the open folder.
 pub fn menu_extra(mut s: State) -> Vec<winda.shell.Extra> needs { std.Unsafe, Os } {
     let out: Vec<winda.shell.Extra> = []
@@ -2925,13 +3026,16 @@ pub fn menu_extra(mut s: State) -> Vec<winda.shell.Extra> needs { std.Unsafe, Os
     let keys: Vec<str> = ["&Bardzo duże ikony", "&Duże ikony", "Śr&ednie ikony", "&Małe ikony", "&Lista", "&Szczegóły", "&Kafelki", "Zawar&tość"]
     for p in modes(s) { out.push(extra(1, if s.pl && p.0 < keys.len() { keys[p.0].clone() } else { p.1.clone() }, MODE + p.0, p.0 == m)) }
     out.push(extra(0, t(s, "S&ort by", "&Sortuj według"), 0, false))
-    for i in 0..SORTS.len() { out.push(extra(1, title(s, SORTS[i]), SORT_COL + i, s.sort == SORTS[i])) }
+    shown_cols(s, mut out, SORT_COL, s.sort)
     out.push(extra(1, "", 0, false))
     out.push(extra(1, t(s, "&Ascending", "&Rosnąco"), ASCENDING, !s.desc))
     out.push(extra(1, t(s, "&Descending", "&Malejąco"), DESCENDING, s.desc))
     out.push(extra(0, t(s, "Grou&p by", "&Grupuj według"), 0, false))
-    for i in 0..SORTS.len() { out.push(extra(1, title(s, SORTS[i]), GROUP_COL + i, s.group == SORTS[i])) }
-    out.push(extra(1, t(s, "(&None)", "(&Brak)"), GROUP_NONE, s.group == 0))
+    shown_cols(s, mut out, GROUP_COL, s.group)
+    if s.group != 0 { out.push(extra(1, t(s, "(&None)", "(&Brak)"), GROUP_NONE, false)) }
+    out.push(extra(1, "", 0, false))
+    out.push(winda.shell.Extra { depth: 1, text: t(s, "&Ascending", "&Rosnąco"), id: GROUP_UP, on: s.group != 0 && !s.group_desc, gray: s.group == 0 })
+    out.push(winda.shell.Extra { depth: 1, text: t(s, "&Descending", "&Malejąco"), id: GROUP_DOWN, on: s.group != 0 && s.group_desc, gray: s.group == 0 })
     out.push(extra(0, t(s, "R&efresh", "&Odśwież"), REFRESH, false))
     let path = winda.shell.path(s.folder)
     if path.len() > 3 && !in_zip(s.tabs[s.cur].place) {

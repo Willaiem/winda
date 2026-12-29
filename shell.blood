@@ -436,6 +436,39 @@ pub fn dark_menus() needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let _ = winda.sys.Com.c1(flush, 0)
 }
 
+/// Whether programs have the dark theme.
+priv fn dark_apps() -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let path = winda.sys.wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+    let n = winda.sys.wide("AppsUseLightTheme")
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w32(c + 4, 4)
+    let r = winda.sys.Api.reg_value(0xFFFFFFFF80000001, path, n, 0x10, 0, c, c + 4)
+    let v = r == 0 && winda.sys.r32(c) == 0
+    winda.sys.Api.free(c)
+    winda.sys.Api.free(n)
+    winda.sys.Api.free(path)
+    v
+}
+
+/// Shows a menu of our own entries at the pointer or at a point of the screen. Returns the number of the one picked, or 0.
+pub fn plain_menu(entries: Vec<Extra>, hwnd: u64, point: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let pop = winda.sys.Api.popup_new()
+    for i in 0..entries.len() {
+        let x = entries[i]
+        let text = winda.sys.wide(x.text)
+        let _ = winda.sys.Api.popup_insert(pop, i.to_u32(), 0x400 | (if x.text == "" { 0x800 } else { 0 }) | (if x.on { 8 } else { 0 }) | (if x.gray { 1 } else { 0 }), x.id, text)
+        winda.sys.Api.free(text)
+    }
+    dress(pop)
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w64(c, point)
+    let id = winda.sys.Api.popup_track(pop, 0x100, std.ffi.MutPtr.from_raw<i32>(c).read(), std.ffi.MutPtr.from_raw<i32>(c + 4).read(), hwnd, 0).to_i64().to_u64()
+    winda.sys.Api.free(c)
+    undress(pop)
+    let _ = winda.sys.Api.popup_free(pop)
+    id
+}
+
 /// Whether Windows Firewall blocks network discovery now, and file sharing. File Explorer warns about it in Network.
 pub fn network_hidden() -> (bool, bool) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let c = winda.sys.guid("e2b3c97f-6ae1-41ac-817a-f6f92166d7dd")
@@ -832,7 +865,8 @@ priv fn bitmap_of(bits: u64, w: u64, h: u64) -> u64 needs { std.Unsafe, winda.sy
 }
 
 /// Gives every entry of a menu a picture of [[ROW_PICTURE]] pixels, transparent around the one it had. [[undress]] frees them.
-priv fn dress(pop: u64) needs { std.Unsafe, winda.sys.Api } {
+priv fn dress(pop: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let dark = dark_apps()
     let info = winda.sys.Api.calloc(1, 80)
     winda.sys.w32(info, 80)
     for i in 0..std.num.max(winda.sys.Api.popup_count(pop), 0).to_u64() {
@@ -854,11 +888,17 @@ priv fn dress(pop: u64) needs { std.Unsafe, winda.sys.Api } {
             winda.sys.Api.free(p.bits)
         }
         // A gray entry draws even a transparent picture in gray. A white one is hard to see.
-        if had == 0 && winda.sys.r32(info + 12) & 3 != 0 { for k in 0..ROW_PICTURE * w { winda.sys.w32(bits + k * 4, 0xFFFFFFFF) } }
-        if dot {
+        if had == 0 && !dot && winda.sys.r32(info + 12) & 3 != 0 { for k in 0..ROW_PICTURE * w { winda.sys.w32(bits + k * 4, if dark { 0xFF2C2C2C } else { 0xFFFFFFFF }) } }
+        let tick = dot && winda.sys.r32(info + 8) & 0x200 == 0
+        if tick {
+            // A check mark: column, row and how solid each pixel is.
+            for q in [(11u64, 6u64, 171u64), (12, 6, 139), (10, 7, 171), (11, 7, 171), (9, 8, 171), (10, 8, 171), (3, 9, 139), (4, 9, 171), (8, 9, 171), (9, 9, 171), (4, 10, 171), (5, 10, 171), (7, 10, 171), (8, 10, 171), (5, 11, 171), (6, 11, 224), (7, 11, 171), (6, 12, 72)] {
+                winda.sys.w32(bits + (q.1 * w + q.0) * 4, (if dark { q.2 * 0x01010101 } else { q.2 * 0x01000000 }).to_u32())
+            }
+        } else if dot {
             // The mark of the entry that is on, which a picture would hide: a dot of 4 pixels without its corners.
             for y in 0..4u64 { for x in 0..4u64 {
-                winda.sys.w32(bits + ((7 + y) * w + 6 + x) * 4, if (x == 0 || x == 3) && (y == 0 || y == 3) { 0x80000000 } else { 0xFF000000 })
+                winda.sys.w32(bits + ((7 + y) * w + 6 + x) * 4, if (x == 0 || x == 3) && (y == 0 || y == 3) { if dark { 0x80808080 } else { 0x80000000 } } else if dark { 0xFFFFFFFF } else { 0xFF000000 })
             } }
         }
         winda.sys.w32(info + 4, 0x80)
