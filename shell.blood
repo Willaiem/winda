@@ -1624,17 +1624,18 @@ pub fn setting(name: str, otherwise: u32) -> u32 needs { std.Unsafe, winda.sys.A
     v
 }
 
-/// The side pane that File Explorer opened last: 1 for the preview, 2 for the details, 0 when it has saved none.
-pub fn last_pane() -> u64 needs { std.Unsafe, winda.sys.Api } {
+/// The side pane that is open in File Explorer: 1 for the preview, 2 for the details, 0 for none.
+/// The value holds a number for the details and one for the preview, and each is 1 when open and 2 when closed.
+pub fn open_pane() -> u64 needs { std.Unsafe, winda.sys.Api } {
     let path = winda.sys.wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Modules\\GlobalSettings\\DetailsContainer")
     let n = winda.sys.wide("DetailsContainer")
     let c = winda.sys.Api.calloc(1, 16)
     winda.sys.w32(c + 8, 8)
     // RRF_RT_REG_BINARY
     let r = winda.sys.Api.reg_value(0xFFFFFFFF80000001, path, n, 8, 0, c, c + 8)
-    let v = if r == 0 { winda.sys.r32(c + 4).to_u64() } else { 0 }
+    let v: u64 = if r != 0 { 0 } else if winda.sys.r32(c) == 1 { 2 } else if winda.sys.r32(c + 4) == 1 { 1 } else { 0 }
     for p in [c, n, path] { winda.sys.Api.free(p) }
-    if v <= 2 { v } else { 0 }
+    v
 }
 
 /// Lets a menu answer a window message. `look` comes from [[winda.menu.open]]. False leaves the message to the window.

@@ -25,6 +25,7 @@ These are open:
 
 - At the far end of the list view, File Explorer leaves space so that the last page starts with a whole column.
 - File Explorer remembers whether the navigation pane and the side pane are open. winda opens every window with the navigation pane and without a side pane.
+- With both side panes closed, File Explorer's toolbar button names the pane that was open last. A new winda window names the preview pane.
 - The preview pane draws no shadow under a picture.
 - The scroll bar of a long filter menu shows only while the pointer is on it.
 - The extraction wizard is light in the dark theme. It is dark in a File Explorer that StartAllBack changes.
