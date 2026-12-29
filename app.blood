@@ -3841,9 +3841,14 @@ priv fn fill_pane(mut s: State) needs { std.Unsafe, Os } {
     winda.ui.show(el(s, "InfoIcon"), one)
     winda.ui.show(el(s, "InfoFile"), one)
     winda.ui.show(el(s, "InfoHint"), !one)
-    let big = if one && !s.items[sel[0]].folder { 220.0 } else { 96.0 }
-    height(el(s, "InfoImage"), big)
-    put_picture(s, "InfoImage", item, big, false)
+    // Only a real thumbnail fills the area.
+    let thumb: Option<winda.shell.Picture> = if one && !s.items[sel[0]].folder { winda.shell.picture_as(item, (220.0 * s.scale).to_u32(), 8) } else { .None }
+    height(el(s, "InfoImage"), if thumb.is_some() { 220.0 } else { 96.0 })
+    if thumb is .Some(p) {
+        let src = winda.ui.image_source(p)
+        winda.ui.set(el(s, "InfoImage"), winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, src)
+        winda.sys.release(src)
+    } else { put_picture(s, "InfoImage", item, 96.0, false) }
     if !one {
         let n = if sel.len() > 1 { sel.len() } else { s.items.len() }
         let count = if s.pl { "$n ${plural(n, "element", "elementy", "elementów")}" } else { "$n ${if n == 1 { "item" } else { "items" }}" }
@@ -3851,7 +3856,7 @@ priv fn fill_pane(mut s: State) needs { std.Unsafe, Os } {
         winda.ui.text(el(s, "InfoHintText"), t(s, "Select a single file to get more information and share your cloud content.", "Wybierz jeden plik, aby uzyskać więcej informacji i udostępnić zawartość w chmurze."))
         return
     }
-    put_picture(s, "InfoIcon", item, 24.0, true)
+    put_picture(s, "InfoIcon", item, 32.0, true)
     let e = sel[0]
     winda.ui.text(el(s, "InfoName"), s.items[e].name)
     let lines: Vec<(str, str)> = [(title(s, winda.shell.COL_TYPE), s.items[e].type_name.clone())]
