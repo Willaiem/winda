@@ -721,6 +721,8 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     let found: Option<Vec<winda.shell.Entry>> = if folder == 0 { .None } else { (try winda.shell.list(folder)).ok() }
     let .Some(items) = found else {
         winda.sys.release(folder)
+        winda.ui.text(el(s, "StatusOf"), "")
+        winda.ui.show(el(s, "StatusEnd"), false)
         winda.ui.text(el(s, "Status"), t(s, "Windows can't open this location: $place", "Nie można otworzyć tej lokalizacji: $place"))
         return false
     }
@@ -737,7 +739,7 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     order(mut s)
     let name = winda.shell.display_name(folder)
     let tab = s.tabs[s.cur].el
-    let h = winda.ui.load("<TextBlock FontSize=\"12\" Margin=\"0,-1,0,1\" TextTrimming=\"CharacterEllipsis\" Text=\"${winda.ui.esc(name)}\"/>") ?? 0
+    let h = winda.ui.load("<TextBlock FontSize=\"12\" TextTrimming=\"CharacterEllipsis\" Text=\"${winda.ui.esc(name)}\"/>") ?? 0
     winda.ui.set(tab, winda.api.TAB_VIEW_ITEM, winda.api.TAB_VIEW_ITEM_PUT_HEADER, h)
     winda.sys.release(h)
     // The tab does not notice a new picture in the source it already has.
@@ -1315,6 +1317,9 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
         }
         if m == CONTENT {
             let low = std.text.lower(s.items[n].name)
+            let line = winda.ui.child(r, 7)
+            winda.ui.show(line, n > 0)
+            winda.sys.release(line)
             let dims = if s.items[n].folder { "" } else { winda.shell.shown(item, winda.shell.COL_DIMENSIONS) }
             // Text files show no type, and pictures show it in the middle, over their dimensions.
             let plain = s.items[n].folder || dims != "" || low.ends_with(".txt") || low.ends_with(".csv")
@@ -1560,7 +1565,7 @@ priv fn layout(mut s: State) needs { std.Unsafe, Os } {
     winda.sys.release(label)
     winda.ui.show(s.tiles, !d && !home)
     if !d && !home {
-        let top = if m == DRIVES { winda.ui.load("<Grid Height=\"26\" Margin=\"0,-5,0,4\"><FontIcon Glyph=\"&#xE70D;\" FontSize=\"11\" HorizontalAlignment=\"Left\" Margin=\"-8,8,0,-6\" Foreground=\"#6D6D6D\"/><TextBlock Text=\"${t(s, "Devices and drives", "Urządzenia i dyski")}\" FontFamily=\"Segoe UI\" FontSize=\"15\" Margin=\"7,8,0,-6\" Foreground=\"${if s.dark { "#FFFFFF" } else { "#003399" }}\"/></Grid>") ?? 0 } else { 0 }
+        let top = if m == DRIVES { winda.ui.load("<Grid Height=\"26\" Margin=\"0,-5,0,4\">${if s.dark { "<Path Data=\"M0.5,0.5 L4.5,4.5 L8.5,0.5\" Stroke=\"#A6A6A6\" StrokeThickness=\"1\" Width=\"11\" Height=\"6\" HorizontalAlignment=\"Left\" Margin=\"-7,5,0,-6\"/>" } else { "<FontIcon Glyph=\"&#xE70D;\" FontSize=\"11\" HorizontalAlignment=\"Left\" Margin=\"-8,8,0,-6\" Foreground=\"#6D6D6D\"/>" }}<TextBlock Text=\"${t(s, "Devices and drives", "Urządzenia i dyski")}\" FontFamily=\"Segoe UI\" FontSize=\"15\" Margin=\"7,8,0,-6\" Foreground=\"${if s.dark { "#DEDEDE" } else { "#003399" }}\"/></Grid>") ?? 0 } else { 0 }
         winda.ui.set(s.tiles, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_PUT_HEADER, top)
         winda.sys.release(top)
         s.rough = uneven(s)
@@ -1586,11 +1591,19 @@ priv fn layout(mut s: State) needs { std.Unsafe, Os } {
         // All columns of the list are as wide as the longest name.
         if m == LIST { s.list_w = longest_name(s) + 66.0 }
     }
-    let on_brush = if s.dark { "#4D4D4D" } else { "#E6F3FF" }
+    let on_brush = if s.dark { "#343434" } else { "#E6F3FF" }
     for p in [("ToDetails", d), ("ToLarge", mode(s) == LARGE)] {
         let b = winda.ui.load("<SolidColorBrush Color=\"${if p.1 { on_brush } else { "Transparent" }}\"/>") ?? 0
         winda.ui.set(el(s, p.0), winda.api.CONTROL, winda.api.CONTROL_PUT_BACKGROUND, winda.sys.cast(b, "2de3cb83-1329-5679-88f8-c822bc5442cb") ?? 0)
         winda.sys.release(b)
+        // The picture on the pressed button is 1 pixel lower and further right.
+        let art = winda.ui.load(winda.view.switch_art(p.0 == "ToDetails", s.dark && mode(s) == DRIVES, s.dark)) ?? 0
+        winda.ui.set(el(s, p.0), winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_PUT_CONTENT, art)
+        winda.sys.release(art)
+        let c = winda.sys.Api.calloc(4, 8)
+        for i in 0..2 { std.ffi.MutPtr.from_raw<f64>(c + i * 8).write(if p.1 { 2.0 } else { 0.0 }) }
+        winda.ui.set(el(s, p.0), winda.api.CONTROL, winda.api.CONTROL_PUT_PADDING, c)
+        winda.sys.Api.free(c)
     }
 }
 
@@ -1806,16 +1819,18 @@ priv fn status(s: State) needs { std.Unsafe, Os } {
     winda.ui.enable(el(s, "Paste"), can_paste(s))
     fit_bar(s)
     let n = s.items.len()
-    let text = t(s, "$n ${if n == 1 { "item" } else { "items" }}", "Elementy: $n")
+    winda.ui.text(el(s, "Status"), t(s, "$n ${if n == 1 { "item" } else { "items" }}", "Elementy: $n"))
+    let text = ""
     if some {
         let k = sel.len()
-        text.push(t(s, "    $k ${if k == 1 { "item" } else { "items" }} selected", if k == 1 { "     1 zaznaczony element" } else { "     Zaznaczonych elementów: $k" }))
+        text.push(t(s, "$k ${if k == 1 { "item" } else { "items" }} selected", if k == 1 { "1 zaznaczony element" } else { "Zaznaczonych elementów: $k" }))
         let size: u64 = 0
         let files = true
         for i in sel { size += s.items[i].size; files = files && !s.items[i].folder }
         if files { text.push("${if s.pl { "." } else { " " }} ${bytes(size, s.pl)}") }
     }
-    winda.ui.text(el(s, "Status"), text)
+    winda.ui.text(el(s, "StatusOf"), text)
+    winda.ui.show(el(s, "StatusEnd"), some)
 }
 
 /// The Polish plural form for a number.
