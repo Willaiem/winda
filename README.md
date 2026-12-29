@@ -17,7 +17,7 @@ The goal is a window that looks and behaves exactly like File Explorer. It isn't
 
 - WinUI smooths text differently from File Explorer's file list.
 - In folders with more than 3000 items, all icon rows have the same height.
-- In the dark theme, the highlight stays as it was while renaming. File Explorer makes it darker.
+- Column titles have no arrow with filters, and they do not light up when the pointer is on the line between two columns.
 - While renaming a name of several lines in an icon view, each line is 1 pixel taller.
 - Display scaling above 100% is untested.
 - The classic right-click menu is a few pixels wider, and each dividing line takes 2 more pixels.
@@ -50,4 +50,4 @@ Run the checks with `blood check` and `blood test`.
 
 `tools/gen-api.sh` reads `vendor/winrt-api.txt`, which `tools/winmd-dump.ps1` makes from the `.winmd` files of the Windows App SDK packages.
 
-`tools/mouse.ps1` and `tools/compare.ps1` move the real mouse. The other tests run on a hidden desktop.
+`tools/mouse.ps1`, `tools/compare.ps1`, `tools/keys.ps1` and `tools/between.ps1` use the real mouse and keyboard. The other tests run on a hidden desktop.

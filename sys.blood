@@ -94,6 +94,7 @@ pub shareable extern service Api {
     fn wait(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
     fn load_library(name: u64, file: u64, flags: u32) -> u64 = "LoadLibraryExW"
     fn get_proc(module: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn get_proc_at(module: u64, ordinal: u64) -> u64 = "GetProcAddress"
     fn reg_open(root: u64, name: u64, opts: u32, access: u32, out: u64) -> i32 = "RegOpenKeyExW"
     fn reg_name(key: u64, i: u32, name: u64, n: u64, r: u64, c: u64, cn: u64, t: u64) -> i32 = "RegEnumKeyExW"
     fn reg_value(key: u64, sub: u64, name: u64, flags: u32, kind: u64, out: u64, n: u64) -> i32 = "RegGetValueW"

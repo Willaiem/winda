@@ -38,6 +38,16 @@ priv fn row_style(key: str, height: str, on: str) -> str {
     """
 }
 
+priv fn two_shades(style: str) -> str {
+    let x = style.clone()
+    for name in ["Selected", "PointerOverSelected", "PressedSelected"] {
+        x = x.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters><Setter Target=\"Shade.Opacity\" Value=\"1\"/>")
+    }
+    x = x.replace("</VisualStateGroup></VisualStateManager.VisualStateGroups>", "</VisualStateGroup><VisualStateGroup x:Name=\"FocusStates\"><VisualState x:Name=\"Unfocused\"/><VisualState x:Name=\"Focused\"><VisualState.Setters><Setter Target=\"Shade.Background\" Value=\"Transparent\"/></VisualState.Setters></VisualState><VisualState x:Name=\"PointerFocused\"><VisualState.Setters><Setter Target=\"Shade.Background\" Value=\"Transparent\"/></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups>")
+    let round = if x.contains("CornerRadius=\"1\" Margin=\"0,1,0,-2\"") { "CornerRadius=\"1\" Margin=\"0,1,0,-2\"" } else { "CornerRadius=\"0\" Margin=\"0\"" }
+    x.replace("<ContentPresenter x:Name", "<Border x:Name=\"Shade\" $round Background=\"#3D3D3D\" Opacity=\"0\"/><ContentPresenter x:Name")
+}
+
 priv fn tile_style() -> str {
     row_style("Tile", "0", "RowOn").replace("ListViewItem\"", "GridViewItem\"").replace("<Setter Property=\"Height\" Value=\"0\"/>", "")
 }
@@ -65,7 +75,7 @@ pub fn info_row(label: str, value: str, dark: bool) -> str {
 }
 
 priv fn labelled(icon: str, label: str, chevron: bool) -> str {
-    let c = if chevron { "<FontIcon Glyph=\"&#xE70D;\" FontSize=\"8\" Margin=\"6,1,0,0\" Foreground=\"{ThemeResource TextFillColorSecondaryBrush}\"/>" } else { "" }
+    let c = if chevron { "<FontIcon Glyph=\"&#xE70D;\" FontSize=\"8\" Margin=\"5,1,1,0\" Foreground=\"{ThemeResource TextFillColorSecondaryBrush}\"/>" } else { "" }
     "<StackPanel Orientation=\"Horizontal\">$icon<TextBlock Text=\"$label\" FontSize=\"12\" Margin=\"8,0,0,1\" VerticalAlignment=\"Center\"/>$c</StackPanel>"
 }
 
@@ -85,9 +95,11 @@ pub fn window(pl: bool, dark: bool) -> str {
         rows = rows.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters><Setter Target=\"ContentPresenter.Foreground\" Value=\"${if dark { "#DEDEDE" } else { "#232323" }}\"/>")
     }
     let nav_rows = row_style("NavRow", "24", "NavOn").replace("\"ContentPresenter\" Margin=\"0\"", "\"ContentPresenter\" Margin=\"-4,0,-4,0\"")
+    // In the dark theme only the item with the keyboard has the bright highlight. Other selected ones are darker.
+    if dark { rows = two_shades(rows) }
     let home_rows = row_style("HomeRow", "34", "RowOn").replace("CornerRadius=\"0\"", "CornerRadius=\"4\"")
     let home_page = home(pl, dark)
-    let tiles = tile_style()
+    let tiles = if dark { two_shades(tile_style()) } else { tile_style() }
     let back = nav_button("Back", "E72B", tr(pl, "Back (Alt + Left arrow)", "Wstecz (Alt + Strzałka w lewo)"))
     let fwd = nav_button("Forward", "E72A", tr(pl, "Forward (Alt + Right arrow)", "Dalej (Alt + Strzałka w prawo)"))
     let up = nav_button("Up", "E74A", tr(pl, "Up (Alt + Up arrow)", "W górę (Alt + Strzałka w górę)"))
@@ -100,9 +112,9 @@ pub fn window(pl: bool, dark: bool) -> str {
     let share = cmd("Share", tr(pl, "Share", "Udostępnij"), icon("Windows.ModernShare", dark), "40", "0,0,8,0")
     let delete = cmd("Delete", tr(pl, "Delete (Delete)", "Usuń (Delete)"), icon("windows.recycle", dark), "40", "0,0,6,0")
     let sort = cmd("Sort", tr(pl, "Sort and group options", "Opcje sortowania i grupowania"), labelled(icon("SortBy", dark), tr(pl, "Sort", "Sortuj"), true), "94", "4,0")
-    let view = cmd("View", tr(pl, "Layout and view options", "Opcje układu i widoku"), labelled(icon("windows.iconsize.details", dark), tr(pl, "View", "Wyświetl"), true), "110", "0,0,4,0")
-    let filter = cmd("Filter", tr(pl, "Filter", "Filtr"), labelled(icon("SearchFilter", dark), tr(pl, "Filter", "Filtr"), true), "86", "0,0,4,0")
-    let more = cmd("More", tr(pl, "See more", "Więcej opcji"), "<FontIcon Glyph=\"&#xE712;\" FontSize=\"16\" Margin=\"0,1,0,-1\"/>", "48", "0")
+    let view = cmd("View", tr(pl, "Layout and view options", "Opcje układu i widoku"), labelled(icon("windows.iconsize.details", dark), tr(pl, "View", "Wyświetl"), true), "110", "0,0,2,0")
+    let filter = cmd("Filter", tr(pl, "Filter", "Filtr"), labelled(icon("SearchFilter", dark), tr(pl, "Filter", "Filtr"), true), "86", "0,0,2,0")
+    let more = cmd("More", tr(pl, "See more", "Więcej opcji"), "<FontIcon Glyph=\"&#xE712;\" FontSize=\"20\" Margin=\"0,1,0,-1\"/>", "48", "0")
     let preview = cmd("Preview", tr(pl, "Preview pane (Alt + P)", "Okienko podglądu (Alt + P)"), labelled(icon("windows.readingpane", dark), tr(pl, "Preview", "Podgląd"), false), "93", "0,0,10,0")
     let line = separator()
     let line2 = line.replace("<Border", "<Border x:Name=\"Line2\"")
@@ -132,7 +144,7 @@ pub fn window(pl: bool, dark: bool) -> str {
         <StackPanel x:Name="Crumbs" Orientation="Horizontal" Margin="5,-2,28,0"/>
         <TextBox x:Name="AddressBox" Visibility="Collapsed" VerticalAlignment="Center" FontSize="14"/></Grid>
       <AutoSuggestBox x:Name="Search" Grid.Column="4" VerticalAlignment="Center" QueryIcon="Find" Padding="0"><AutoSuggestBox.TextBoxStyle><Style TargetType="TextBox" BasedOn="{StaticResource AutoSuggestBoxTextBoxStyle}"><Setter Property="Padding" Value="15,6,6,6"/></Style></AutoSuggestBox.TextBoxStyle><AutoSuggestBox.Resources><Thickness x:Key="TextControlBorderThemeThickness">0</Thickness><Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness></AutoSuggestBox.Resources></AutoSuggestBox></Grid>
-    <Grid Grid.Row="2" Background="{ThemeResource Body}" BorderBrush="${if dark { "#3A3A3A" } else { "#D6D6D6" }}" BorderThickness="0,1"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Grid Grid.Row="2" Background="{ThemeResource Body}" BorderBrush="${if dark { "#3A3A3A" } else { "#D6D6D6" }}" BorderThickness="0,1"><Grid.Resources><SolidColorBrush x:Key="ButtonForegroundDisabled" Color="${if dark { "#E8FFFFFF" } else { "#E6000000" }}"/></Grid.Resources><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" Margin="0,1,0,-1">$new$line$cut$copy$paste$rename$share$delete$line2$sort$view$filter$line3$extract$wall$turn$more</StackPanel><StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,1,0,-1">$preview</StackPanel></Grid>
     <Grid x:Name="NetBar" Grid.Row="3" Height="28" VerticalAlignment="Top" Visibility="Collapsed" Background="#FFFFE1" BorderBrush="#B3B3B3" BorderThickness="0,0,0,1"><Button x:Name="NetText" Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="8,0,40,1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Left"><TextBlock x:Name="NetLabel" FontFamily="Segoe UI" FontSize="12" Foreground="#000000" TextTrimming="CharacterEllipsis"/></Button><Button x:Name="NetClose" Width="29" Height="24" HorizontalAlignment="Right" Margin="0,0,1,0" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="0"><FontIcon Glyph="&#xE711;" FontSize="9" FontWeight="SemiBold" Foreground="#000000"/></Button></Grid>
     <Grid x:Name="Content" Grid.Row="3" Background="{ThemeResource Body}"><Grid.ColumnDefinitions><ColumnDefinition x:Name="NavColumn" Width="158"/><ColumnDefinition Width="2"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -180,7 +192,7 @@ pub fn switch_art(details: bool, off: bool, dark: bool) -> str {
 /// The Home page: Quick access, then the recent, favourite and shared files.
 priv fn home(pl: bool, dark: bool) -> str {
     let quick = tr(pl, "Quick access", "Szybki dostęp")
-    let dim = if dark { "#DEDEDE" } else { "#6D6D6D" }
+    let dim = if dark { "#C5FFFFFF" } else { "#6D6D6D" }
     let small = "FontSize=\"12\" TextTrimming=\"CharacterEllipsis\""
     let off = "ScrollViewer.VerticalScrollMode=\"Disabled\" ScrollViewer.VerticalScrollBarVisibility=\"Disabled\" ScrollViewer.HorizontalScrollBarVisibility=\"Disabled\""
     let heads = "${head(1, tr(pl, "Name", "Nazwa"))}${head(2, tr(pl, "Date accessed", "Data dostępu"))}${head(3, tr(pl, "File location", "Lokalizacja pliku"))}${head(4, tr(pl, "Activity", "Działanie"))}"
@@ -188,9 +200,9 @@ priv fn home(pl: bool, dark: bool) -> str {
     let pills = "${pill("Pill0", "&#xE823;", tr(pl, "Recent", "Ostatnie"))}${pill("Pill1", "&#xE734;", tr(pl, "Favorites", "Ulubione"))}${pill("Pill2", "&#xE716;", tr(pl, "Shared", "Udostępnione"))}"
     """
     <ScrollViewer x:Name="Home" Grid.RowSpan="2" Visibility="Collapsed"><StackPanel>
-      <Grid Height="44"><Button x:Name="Fold0" Style="{StaticResource Cmd}" Width="32" Height="32" HorizontalAlignment="Left" Margin="14,4,0,0"><FontIcon Glyph="&#xE70D;" FontSize="12"/></Button><TextBlock Text="$quick" FontSize="14" FontWeight="SemiBold" Margin="58,15,0,0"/></Grid>
-      <GridView x:Name="Quick" Margin="11,0,0,0" Padding="0" SelectionMode="Extended" CanDragItems="False" $off ItemContainerStyle="{StaticResource Tile}"><GridView.ItemContainerTransitions><TransitionCollection/></GridView.ItemContainerTransitions><GridView.ItemTemplate><DataTemplate><Grid Width="284" Height="60"><Image Width="48" Height="48" Margin="79,8,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"/><TextBlock $small Margin="139,8,14,0"/><TextBlock $small Margin="139,24,29,0" Foreground="$dim"/><FontIcon Glyph="&#xE841;" FontSize="11" Margin="142,42,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Foreground="$dim"/></Grid></DataTemplate></GridView.ItemTemplate></GridView>
-      <Grid Height="59"><Button x:Name="Fold1" Style="{StaticResource Cmd}" Width="32" Height="32" HorizontalAlignment="Left" Margin="14,11,0,0"><FontIcon Glyph="&#xE70D;" FontSize="12"/></Button><StackPanel Orientation="Horizontal" Spacing="8" Margin="54,20,0,0" Height="31" VerticalAlignment="Top">$pills</StackPanel></Grid>
+      <Grid Height="44"><Button x:Name="Fold0" Style="{StaticResource Cmd}" Width="32" Height="32" HorizontalAlignment="Left" Margin="14,4,0,0"><FontIcon Glyph="&#xE70D;" FontSize="14"/></Button><TextBlock Text="$quick" FontSize="14" FontWeight="SemiBold" Margin="58,15,0,0"/></Grid>
+      <GridView x:Name="Quick" Margin="11,0,0,0" Padding="0" SelectionMode="Extended" CanDragItems="False" $off ItemContainerStyle="{StaticResource Tile}"><GridView.ItemContainerTransitions><TransitionCollection/></GridView.ItemContainerTransitions><GridView.ItemTemplate><DataTemplate><Grid Width="284" Height="60"><Image Width="48" Height="48" Margin="79,8,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"/><TextBlock $small Margin="139,8,14,0"/><TextBlock $small Margin="139,24,29,0" Foreground="$dim"/><Viewbox Width="15" Height="18.3" Margin="140,39,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"><Canvas Width="18" Height="22"><Path Fill="${if dark { "#757575" } else { "#8A8A8A" }}" Stroke="${if dark { "#929292" } else { "#8A8A8A" }}" StrokeThickness="0.8" Data="M10.2,5 L15,9.8 L14.6,10.7 L12.9,11 L11.2,12.7 L11,15 L10.4,15.2 L8.2,13 L5,16 L4.3,15.4 L7,12 L5,9.9 L5.4,9.1 L7.6,8.8 L9.2,7 L9.4,5.2 Z"/></Canvas></Viewbox></Grid></DataTemplate></GridView.ItemTemplate></GridView>
+      <Grid Height="59"><Button x:Name="Fold1" Style="{StaticResource Cmd}" Width="32" Height="32" HorizontalAlignment="Left" Margin="14,11,0,0"><FontIcon Glyph="&#xE70D;" FontSize="14"/></Button><StackPanel Orientation="Horizontal" Spacing="8" Margin="54,20,0,0" Height="31" VerticalAlignment="Top">$pills</StackPanel></Grid>
       <StackPanel x:Name="HomeBody"><Grid x:Name="HomeHeads" Height="49" Margin="0,-1,0,0">$cols $heads</Grid>
       <ListView x:Name="HomeFiles" Padding="0,0,0,24" SelectionMode="Extended" CanDragItems="False" $off ItemContainerStyle="{StaticResource HomeRow}"><ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions><ListView.ItemTemplate><DataTemplate><Grid Height="34">$cols<Image Grid.Column="1" Width="24" Height="24" Margin="5,0,0,0" HorizontalAlignment="Left"/><TextBlock Grid.Column="1" $small Margin="41,0,8,0" VerticalAlignment="Center"/><TextBlock Grid.Column="2" $small Foreground="$dim" VerticalAlignment="Center"/><TextBlock Grid.Column="3" $small Margin="0,0,26,0" Foreground="$dim" VerticalAlignment="Center"/></Grid></DataTemplate></ListView.ItemTemplate></ListView>
       <StackPanel x:Name="HomeEmpty" Visibility="Collapsed" Margin="32,48,0,0"><Border x:Name="HomeArt" Height="104"/><TextBlock x:Name="HomeEmptyTitle" FontSize="12" FontWeight="SemiBold" TextAlignment="Center" Margin="0,22,0,4"/><TextBlock x:Name="HomeEmptyText" FontSize="12" LineHeight="20" Width="376" TextWrapping="Wrap" TextAlignment="Center"/></StackPanel></StackPanel>
@@ -211,7 +223,7 @@ pub fn group(name: str, shut: bool, dark: bool) -> str {
 priv fn head(col: u64, text: str) -> str { "<TextBlock Grid.Column=\"$col\" Text=\"$text\" FontSize=\"14\" Margin=\"0,8,0,0\"/>" }
 
 priv fn pill(name: str, glyph: str, text: str) -> str {
-    "<Button x:Name=\"$name\" CornerRadius=\"16\" Height=\"31\" Padding=\"11,0,12,0\" BorderThickness=\"0\"><StackPanel Orientation=\"Horizontal\" Spacing=\"8\"><FontIcon Glyph=\"$glyph\" FontSize=\"16\"/><TextBlock Text=\"$text\" FontSize=\"14\" VerticalAlignment=\"Center\"/></StackPanel></Button>"
+    "<Button x:Name=\"$name\" CornerRadius=\"16\" Height=\"31\" Padding=\"12,0,12,0\" BorderThickness=\"0\"><StackPanel Orientation=\"Horizontal\" Spacing=\"8\"><FontIcon Glyph=\"$glyph\" FontSize=\"16\"/><TextBlock Text=\"$text\" FontSize=\"14\" VerticalAlignment=\"Center\"/></StackPanel></Button>"
 }
 
 /// The picture of an empty Home list.
@@ -236,8 +248,8 @@ pub fn tile(mode: u64, dark: bool) -> str {
     let small = "FontFamily=\"Segoe UI\" FontSize=\"12\" TextTrimming=\"CharacterEllipsis\""
     let inner = match mode {
         0 | 1 | 2 => "<StackPanel Padding=\"4,3\"><Image Stretch=\"Uniform\" Margin=\"0,-1,0,1\"/><TextBlock $small Margin=\"1,-1,-1,0\" LineHeight=\"15\" LineStackingStrategy=\"BlockLineHeight\" TextAlignment=\"Center\" TextWrapping=\"Wrap\" MaxLines=\"4\"/></StackPanel>"
-        3 | 4 => "<Grid Height=\"21\" Margin=\"${if mode == 4 { "0,-1,0,1" } else { "0" }}\"><Image Width=\"16\" HorizontalAlignment=\"Left\" Margin=\"${if mode == 4 { "32,1,0,-1" } else { "32,0,0,0" }}\"/><TextBlock $small Margin=\"50,0,4,0\" VerticalAlignment=\"Center\"/></Grid>"
-        6 => "<Grid Height=\"56\" Margin=\"0,-1,0,1\"><Image Width=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,0,0,0\"/><TextBlock $small Margin=\"57,3,4,0\"/><TextBlock Margin=\"57,19,4,0\" $small/><TextBlock Margin=\"57,35,4,0\" $small/></Grid>"
+        3 | 4 => "<Grid Height=\"21\" Margin=\"${if mode == 4 { "0,-1,0,1" } else { "0" }}\"><Image Width=\"16\" HorizontalAlignment=\"Left\" Margin=\"${if mode == 4 { "32,1,0,-1" } else { "32,0,0,0" }}\"/><TextBlock $small Margin=\"${if mode == 4 { "50,0,4,0" } else { "50,-1,4,1" }}\" VerticalAlignment=\"Center\"/></Grid>"
+        6 => "<Grid Height=\"56\" Margin=\"0,-1,0,1\"><Image Width=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,0,0,0\"/><TextBlock $small Margin=\"57,3,4,0\" TextWrapping=\"Wrap\" MaxLines=\"2\" LineHeight=\"15\" LineStackingStrategy=\"BlockLineHeight\"/><TextBlock Margin=\"57,19,4,0\" $small/><TextBlock Margin=\"57,35,4,0\" $small/></Grid>"
         9 => "<Grid Height=\"56\"><Image Width=\"48\" Height=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,2,0,-2\"/><TextBlock $small Margin=\"57,5,0,0\"/><TextBlock Margin=\"57,36,0,0\" $small/><Grid Margin=\"${if dark { "56,23,0,0" } else { "57,22,0,0" }}\" Width=\"189\" Height=\"13\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Left\" Background=\"${if dark { "#808080" } else { "#E6E6E6" }}\" BorderBrush=\"${if dark { "#646464" } else { "#BCBCBC" }}\" BorderThickness=\"1\"><Border HorizontalAlignment=\"Left\" Background=\"#26A0DA\"/><Border HorizontalAlignment=\"Left\" Background=\"#DA2626\"/></Grid></Grid>"
         _ => "<Grid Height=\"48\" Padding=\"0,0,0,1\"><Grid.ColumnDefinitions><ColumnDefinition Width=\"2*\"/><ColumnDefinition/></Grid.ColumnDefinitions><Image Width=\"32\" HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Margin=\"34,6,0,0\"/><TextBlock $small Margin=\"72,4,8,0\"/>${fact("72,25,8,0", 0, dim, small)}${fact("0,25,8,0", 1, dim, small)}${fact("0,8,8,0", 1, dim, small)}${fact("0,8,0,0", 0, dim, small).replace("Orientation=", "Width=\"300\" HorizontalAlignment=\"Right\" Orientation=")}${fact("0,25,0,0", 0, dim, small).replace("Orientation=", "Width=\"300\" HorizontalAlignment=\"Right\" Orientation=")}<Border Height=\"1\" Margin=\"4,-1,9,0\" VerticalAlignment=\"Top\" Grid.ColumnSpan=\"2\" Background=\"${if dark { "#2B838383" } else { "#20808080" }}\"/></Grid>".replace("FontSize=\"12\" TextTrimming=\"CharacterEllipsis\" Margin=\"72,4", "FontSize=\"15\" TextTrimming=\"CharacterEllipsis\" Margin=\"72,4")
     }

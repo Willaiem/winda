@@ -421,6 +421,21 @@ pub fn stock_picture(id: u64, px: u32) -> Option<Picture> needs { std.Unsafe, wi
     .Some(pixels(bmp))
 }
 
+/// Lets the menus that Windows draws follow the dark theme. Only the numbers of these two functions are public.
+pub fn dark_menus() needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let name = winda.sys.wide("uxtheme.dll")
+    // LOAD_LIBRARY_SEARCH_SYSTEM32
+    let dll = winda.sys.Api.load_library(name, 0, 0x800)
+    winda.sys.Api.free(name)
+    if dll == 0 { return }
+    // SetPreferredAppMode(AllowDark), then FlushMenuThemes.
+    let allow = winda.sys.Api.get_proc_at(dll, 135)
+    let flush = winda.sys.Api.get_proc_at(dll, 136)
+    if allow == 0 || flush == 0 { return }
+    let _ = winda.sys.Com.c1(allow, 1)
+    let _ = winda.sys.Com.c1(flush, 0)
+}
+
 /// Whether Windows Firewall blocks network discovery now, and file sharing. File Explorer warns about it in Network.
 pub fn network_hidden() -> (bool, bool) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let c = winda.sys.guid("e2b3c97f-6ae1-41ac-817a-f6f92166d7dd")
