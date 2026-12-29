@@ -2251,12 +2251,12 @@ priv fn crumbs(mut s: State) needs { std.Unsafe, Os } {
     let in_pc = places[0].starts_with(COMPUTER)
     let first = if in_pc { "<FontIcon Glyph=\"&#xE7F4;\" FontSize=\"15\"/>" } else if places[0].starts_with(HOME) { winda.view.icon("addressbar.home", s.dark) } else if places[0].starts_with(NETWORK) { winda.view.icon("addressbar.network", s.dark) } else { "<FontIcon Glyph=\"&#xE7F4;\" FontSize=\"15\"/>" }
     crumb(s, v, first, EV_CRUMB, 0, "32")
-    crumb(s, v, "<FontIcon Glyph=\"&#xE76C;\" FontSize=\"10\"/>", EV_CRUMB_MENU, 0, "28")
+    crumb(s, v, "<FontIcon Glyph=\"&#xE76C;\" FontSize=\"10\" Margin=\"1,1,0,-1\"/>", EV_CRUMB_MENU, 0, "27")
     crumb(s, v, "<FontIcon Glyph=\"&#xE712;\" FontSize=\"12\"/>", EV_CRUMB_MENU, HEAD, "30")
     for i in 0..names.len() {
         crumb(s, v, "<TextBlock Text=\"${winda.ui.esc(names[i])}\"/>", EV_CRUMB, i, "")
         // No arrow follows a folder without folders inside.
-        if i + 1 < names.len() || s.sifts.len() == 0 && (winda.shell.path(s.folder) == "" && s.look_of != BIN && !s.look_of.starts_with(NETWORK) || s.items.any({ e => e.folder })) { crumb(s, v, "<FontIcon Glyph=\"&#xE76C;\" FontSize=\"10\" Margin=\"8,0,0,0\"/>", EV_CRUMB_MENU, i, "32") }
+        if i + 1 < names.len() || s.sifts.len() == 0 && (winda.shell.path(s.folder) == "" && s.look_of != BIN && !s.look_of.starts_with(NETWORK) || s.items.any({ e => e.folder })) { crumb(s, v, "<FontIcon Glyph=\"&#xE76C;\" FontSize=\"10\" Margin=\"8,1,0,-1\"/>", EV_CRUMB_MENU, i, "32") }
     }
     winda.sys.release(v)
     winda.sys.release(panel)
