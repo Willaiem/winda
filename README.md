@@ -19,7 +19,7 @@ The goal is a window that looks and behaves exactly like File Explorer. It isn't
 - View changes made in winda aren't saved for File Explorer.
 - In folders with more than 600 items, all icon rows have the same height.
 - Display scaling above 100% is untested.
-- Rows of the classic right-click menu are 22 pixels high, not 24. A few entries differ, such as "Customize this folder", which is missing.
+- The classic right-click menu is a few pixels wider, and each dividing line takes 2 more pixels.
 
 ## Building
 
