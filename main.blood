@@ -1,0 +1,464 @@
+/// Startup: the Windows App Runtime, the XAML `Application` object and its callbacks.
+namespace winda
+
+@target(os: "windows")
+pub shareable extern service Callbacks {
+    @c_symbol("winda_query") fn query() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_addref") fn addref() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_release") fn release() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_nop") fn nop() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_launched") fn launched() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_type_of") fn type_of() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_type_named") fn type_named() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_xmlns") fn xmlns() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_event") fn event() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_tab") fn tab() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_crash") fn crash() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_menu") fn menu() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_drag_enter") fn drag_enter() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_drag_over") fn drag_over() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_drag_leave") fn drag_leave() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_drag_mouse") fn drag_mouse() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_drop") fn drop() -> std.ffi.CFn<u64>;
+}
+
+// A COM object made here is one block: [refs, inner, extra, iid count, argument, state], then per interface
+// [vtable, block address, iid address]. An interface pointer is the address of its vtable cell.
+priv const HEAD: u64 = 48
+priv const CELL: u64 = 24
+
+priv fn make_object(vtables: Vec<u64>, iids: Vec<str>) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let b = winda.sys.Api.calloc(1, HEAD + CELL * vtables.len())
+    winda.sys.w64(b, 1)
+    winda.sys.w64(b + 24, vtables.len())
+    for i in 0..vtables.len() {
+        let c = b + HEAD + CELL * i
+        winda.sys.w64(c, vtables[i])
+        winda.sys.w64(c + 8, b)
+        winda.sys.w64(c + 16, winda.sys.guid(iids[i]))
+    }
+    b
+}
+
+priv fn vtable(fns: Vec<u64>) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let t = winda.sys.Api.calloc(fns.len(), 8)
+    for i in 0..fns.len() { winda.sys.w64(t + i * 8, fns[i]) }
+    t
+}
+
+@c_fn("winda_query")
+priv fn on_query(this: u64, iid: u64, out: u64) -> i32 {
+    provide { std.Unsafe } { provide { winda.sys.Api, winda.sys.Com } {
+        let b = winda.sys.r64(this + 8)
+        let lo = winda.sys.r64(iid)
+        let hi = winda.sys.r64(iid + 8)
+        // IUnknown, IAgileObject and IInspectable answer with the first interface.
+        let unknown = hi == 0x46000000000000C0 && lo == 0
+        let agile = lo == 0x49E0E9CC94EA2B94 && hi == 0x905B8FCA64EEFFC0
+        let inspectable = lo == 0x4C6AB12DAF86E2E0 && hi == 0x901E1065AAD75A9C
+        for i in 0..winda.sys.r64(b + 24) {
+            let c = b + HEAD + CELL * i
+            let g = winda.sys.r64(c + 16)
+            if unknown || agile || inspectable || (winda.sys.r64(g) == lo && winda.sys.r64(g + 8) == hi) {
+                winda.sys.w64(b, winda.sys.r64(b) + 1)
+                winda.sys.w64(out, c)
+                return 0
+            }
+        }
+        let inner = winda.sys.r64(b + 8)
+        if inner != 0 { return winda.sys.Com.c3(winda.sys.slot(inner, 0), inner, iid, out) }
+        winda.sys.w64(out, 0)
+        -2147467262
+    } }
+}
+
+@c_fn("winda_addref")
+priv fn on_addref(this: u64) -> u32 {
+    provide { std.Unsafe } {
+        let b = winda.sys.r64(this + 8)
+        let n = winda.sys.r64(b) + 1
+        winda.sys.w64(b, n)
+        n.to_u32()
+    }
+}
+
+@c_fn("winda_release")
+priv fn on_release(this: u64) -> u32 {
+    provide { std.Unsafe } {
+        // Objects made here live as long as the process.
+        let b = winda.sys.r64(this + 8)
+        let n = winda.sys.r64(b)
+        if n > 1 { winda.sys.w64(b, n - 1) }
+        n.to_u32()
+    }
+}
+
+@c_fn("winda_nop")
+priv fn on_nop(_this: u64) -> i32 { -2147467263 }
+
+priv fn forward(this: u64, n: u64, a: u64, b: u64) -> i32 needs { std.Unsafe, winda.sys.Com } {
+    let p = winda.sys.r64(winda.sys.r64(this + 8) + 16)
+    winda.sys.Com.c3(winda.sys.slot(p, n), p, a, b)
+}
+
+@c_fn("winda_type_of")
+priv fn on_type_of(this: u64, a: u64, b: u64) -> i32 {
+    provide { std.Unsafe } { provide { winda.sys.Com } { forward(this, 6, a, b) } }
+}
+
+@c_fn("winda_type_named")
+priv fn on_type_named(this: u64, a: u64, b: u64) -> i32 {
+    provide { std.Unsafe } { provide { winda.sys.Com } { forward(this, 7, a, b) } }
+}
+
+@c_fn("winda_xmlns")
+priv fn on_xmlns(this: u64, a: u64, b: u64) -> i32 {
+    provide { std.Unsafe } { provide { winda.sys.Com } { forward(this, 8, a, b) } }
+}
+
+priv fn report(what: str, e: winda.sys.ComError) needs { winda.sys.Api } {
+    let _ = winda.sys.Api.log(2, "$what failed: hr=${e.hr} at=${e.at}\n")
+}
+
+/// WM_APP + 1
+const START_DRAG: u32 = 0x8001
+
+/// Runs the shell's drag with the state back in its place, so the window goes on working.
+priv fn run_drag(state: u64, data: u64, hwnd: u64) needs { std.Unsafe, Callbacks, winda.sys.Api, winda.sys.Com } {
+    // WinUI keeps the mouse messages of a pressed button to itself, so the drag would never move or end.
+    // Its loop runs no timers either, so a thread sends it the messages.
+    let c = winda.sys.Api.calloc(11, 8)
+    winda.sys.w32(c, winda.sys.Api.thread_id())
+    let th = winda.sys.Api.thread_new(0, 0, Callbacks.drag_mouse().raw(), c, 0, 0)
+    let _ = winda.shell.drag(data, hwnd)
+    winda.sys.w32(c + 4, 1)
+    let ended = winda.sys.Api.thread_wait(th, 1000)
+    let _ = winda.sys.Api.handle_close(th)
+    if ended == 0 { winda.sys.Api.free(c) }
+    if std.hot.try_box_take<winda.app.State>(state) is .Some(s) { s.own_drag = false; std.hot.box_put(state, move s) }
+    let _ = run_event(state, winda.app.EV_DROPPED, 0, 0, 0)
+}
+
+/// Tells the window that runs the shell's drag where the mouse is and when its button is let go.
+/// `c` holds the thread of the window, a number that is 1 once the drag is over, a GUITHREADINFO and a point.
+@c_fn("winda_drag_mouse")
+priv fn on_drag_mouse(c: u64) -> u32 {
+    provide { std.Unsafe } { provide { winda.sys.Api } {
+        let info = c + 8
+        winda.sys.w32(info, 72)
+        while winda.sys.r32(c + 4) == 0 {
+            winda.sys.Api.sleep(10)
+            if winda.sys.Api.thread_info(winda.sys.r32(c), info) == 0 { continue }
+            let w = winda.sys.r64(info + 24)
+            if w == 0 { continue }
+            // The state of the hardware does not follow swapped buttons.
+            let swapped = winda.sys.Api.metric(23) != 0
+            let left = winda.sys.Api.key_now(if swapped { 2 } else { 1 }) < 0
+            let right = winda.sys.Api.key_now(if swapped { 1 } else { 2 }) < 0
+            let keys: u64 = (if left { 1u64 } else { 0u64 }) + (if right { 2u64 } else { 0u64 }) + (if winda.sys.Api.key_now(16) < 0 { 4u64 } else { 0u64 }) + (if winda.sys.Api.key_now(17) < 0 { 8u64 } else { 0u64 })
+            let _ = winda.sys.Api.cursor_pos(c + 80)
+            let _ = winda.sys.Api.to_client(w, c + 80)
+            let at = (winda.sys.r32(c + 80).to_u64() & 0xFFFF) + (winda.sys.r32(c + 84).to_u64() & 0xFFFF) * 0x10000
+            let _ = winda.sys.Api.post(w, 0x200, keys, at)
+            // WM_LBUTTONUP and WM_RBUTTONUP
+            if !left && !right { let _ = winda.sys.Api.post(w, 0x202, keys, at); let _ = winda.sys.Api.post(w, 0x205, keys, at) }
+        }
+        0
+    } }
+}
+
+/// Writes where a crash happened to a file next to the program.
+@c_fn("winda_crash")
+priv fn on_crash(info: u64) -> i32 {
+    provide { std.Unsafe } { provide { winda.sys.Api } {
+        // Only access violations. Libraries raise others and handle them.
+        if winda.sys.r32(winda.sys.r64(info)) != 0xC0000005 { return 0 }
+        let b = winda.sys.Api.calloc(2, 2048)
+        let n = winda.sys.Api.module_path(0, b, 1000)
+        let tail = winda.sys.wide(".crash.txt")
+        let _ = winda.sys.Api.copy(b + n.to_u64() * 2, tail, 22)
+        // _O_WRONLY, _O_CREAT, _O_TRUNC
+        let fd = winda.sys.Api.file_new(b, 0x301, 0x180)
+        let rec = winda.sys.r64(info)
+        let _ = winda.sys.Api.log(fd, "code ${winda.sys.r32(rec)}\n")
+        frame(fd, winda.sys.r64(rec + 16))
+        let f = winda.sys.Api.calloc(48, 8)
+        let count = winda.sys.Api.stack(0, 48, f, 0)
+        for i in 0..count.to_u64() { frame(fd, winda.sys.r64(f + i * 8)) }
+        let _ = winda.sys.Api.file_close(fd)
+        0
+    } }
+}
+
+priv fn frame(fd: i32, at: u64) needs { std.Unsafe, winda.sys.Api } {
+    let c = winda.sys.Api.calloc(1, 1032)
+    // By address, without holding the module.
+    let _ = winda.sys.Api.module_of(6, at, c)
+    let base = winda.sys.r64(c)
+    let _ = winda.sys.Api.module_path(base, c + 8, 500)
+    let _ = winda.sys.Api.log(fd, "${winda.sys.text(c + 8)} + ${at - base}\n")
+    winda.sys.Api.free(c)
+}
+
+priv fn run_event(state: u64, ev: u64, arg: u64, sender: u64, args: u64) -> i32 needs { std.Unsafe, Callbacks, winda.sys.Api, winda.sys.Com } {
+    // The state is away while an event runs, so events raised by our own changes stop here.
+    let .Some(s) = std.hot.try_box_take<winda.app.State>(state) else { return 0 }
+    let hr: i32 = 0
+    try { winda.app.event(mut s, ev, arg, sender, args)? } catch { e => { report("event $ev", e); hr = e.hr } }
+    let data = s.drag
+    if data != 0 { s.own_drag = true }
+    let hwnd = s.hwnd
+    s.drag = 0
+    let items: Vec<u64> = if s.classic == 1 { winda.app.menu_items(s) } else { [] }
+    let extra = if s.classic == 1 { winda.app.menu_extra(s) } else { [] }
+    let menu_at = s.menu_at
+    if s.classic == 1 { s.classic = 0; s.menu_at = 0 }
+    std.hot.box_put(state, move s)
+    if items.len() > 0 {
+        let pick = winda.shell.classic_menu(items[0], items.slice(1, items.len()), extra, winda.app.RENAME, hwnd, Callbacks.menu().raw(), menu_at) ?? 0
+        for i in items { winda.sys.release(i) }
+        return if pick != 0 { run_event(state, winda.app.EV_ACT, pick, 0, 0) } else { run_event(state, winda.app.EV_DROPPED, 0, 0, 0) }
+    }
+    // A drag has a message loop of its own, which WinUI must not be inside of. It starts from a message instead.
+    if data != 0 { let _ = winda.sys.Api.post(hwnd, START_DRAG, 0, data) }
+    hr
+}
+
+@c_fn("winda_menu")
+priv fn on_menu(hwnd: u64, msg: u32, w: u64, l: u64, id: u64, menu: u64) -> u64 {
+    provide { std.Unsafe } { provide { winda.sys.Api, winda.sys.Com } {
+        let out = winda.sys.Api.calloc(1, 8)
+        let done = winda.shell.menu_message(menu, msg, w, l, out)
+        let r = winda.sys.r64(out)
+        winda.sys.Api.free(out)
+        if done { r } else { winda.sys.Api.hook_next(hwnd, msg, w, l) }
+    } }
+}
+
+@c_fn("winda_tab")
+priv fn on_tab(hwnd: u64, msg: u32, w: u64, l: u64, id: u64, state: u64) -> u64 {
+    provide { std.Unsafe } { provide { winda.sys.Api, winda.sys.Com, Callbacks } {
+        if msg == START_DRAG && l != 0 { run_drag(state, l, hwnd); return 0 }
+        let place = winda.shell.tab_in(msg, l)
+        if place == "" { return winda.sys.Api.hook_next(hwnd, msg, w, l) }
+        if std.hot.try_box_take<winda.app.State>(state) is .Some(s) {
+            winda.app.tab_given(mut s, place)
+            std.hot.box_put(state, move s)
+            1
+        } else { 0 }
+    } }
+}
+
+pub fn accept_tabs(hwnd: u64, state: u64) needs { std.Unsafe, Callbacks, winda.sys.Api } { winda.shell.take_tabs(hwnd, Callbacks.tab().raw(), state) }
+
+/// The window's drop target. It passes a drag on to the shell's target of the folder under the pointer.
+/// Its record holds the data object, the number of the place, the target of that place, the window,
+/// the shell's drag helper, a point, and the label that is shown.
+pub fn drop_object(state: u64, hwnd: u64) -> u64 needs { std.Unsafe, Callbacks, winda.sys.Api } {
+    let t = vtable([Callbacks.query().raw(), Callbacks.addref().raw(), Callbacks.release().raw(), Callbacks.drag_enter().raw(), Callbacks.drag_over().raw(), Callbacks.drag_leave().raw(), Callbacks.drop().raw()])
+    let b = make_object([t], ["00000122-0000-0000-c000-000000000046"])
+    let r = winda.sys.Api.calloc(7, 8)
+    winda.sys.w64(r + 24, hwnd)
+    winda.sys.w64(r + 32, winda.shell.drag_helper())
+    winda.sys.w64(b + 32, r)
+    winda.sys.w64(b + 40, state)
+    b + HEAD
+}
+
+/// Leaves the target of the last place.
+priv fn drag_end(r: u64, leave: bool) needs { std.Unsafe, winda.sys.Com } {
+    let t = winda.sys.r64(r + 16)
+    if t != 0 && leave { let _ = winda.sys.Com.c1(winda.sys.slot(t, 5), t) }
+    winda.sys.release(t)
+    winda.sys.w64(r + 16, 0)
+}
+
+/// Finds the place under the pointer and tells its target; `effect` gets what a drop would do.
+priv fn drag_to(this: u64, keys: u64, at: u64, effect: u64, enter: bool) needs { std.Unsafe, Callbacks, winda.sys.Api, winda.sys.Com } {
+    let b = winda.sys.r64(this + 8)
+    let r = winda.sys.r64(b + 32)
+    let state = winda.sys.r64(b + 40)
+    let old = winda.sys.r64(r + 8)
+    if std.hot.try_box_take<winda.app.State>(state) is .Some(s) {
+        let place = winda.app.drop_place(mut s, at, keys)
+        let pl = s.pl
+        std.hot.box_put(state, move s)
+        if enter || place.1 != old || winda.sys.r64(r + 16) == 0 {
+            drag_end(r, true)
+            winda.sys.w64(r + 8, place.1)
+            let t = if place.0 == 0 { 0 } else { winda.shell.drop_target(place.0, winda.sys.r64(r + 24)) }
+            winda.sys.w64(r + 16, t)
+            if t == 0 { winda.sys.w32(effect, 0) } else { let _ = winda.sys.Com.c5(winda.sys.slot(t, 3), t, winda.sys.r64(r), keys, at, effect) }
+        } else { over(r, keys, at, effect) }
+        // Files over the folder they are in: File Explorer shows no sign that forbids it.
+        if place.0 == 0 { winda.sys.w32(effect, 2) }
+        let does = winda.sys.r32(effect).to_u64() & 7
+        // Only a new place or effect changes the label. The 1 tells it from no label yet.
+        let label = place.1 * 16 + does * 2 + 1
+        if winda.sys.r64(r) != 0 && (enter || winda.sys.r64(r + 48) != label) {
+            winda.sys.w64(r + 48, label)
+            let name = if place.0 == 0 { "" } else { winda.shell.display_name(place.0) }
+            winda.shell.drop_label(winda.sys.r64(r), if place.0 == 0 { 0 } else { does }, name, place.0 != 0 && !winda.shell.is_folder(place.0), pl)
+        }
+        winda.sys.release(place.0)
+    } else { over(r, keys, at, effect) }
+}
+
+priv fn over(r: u64, keys: u64, at: u64, effect: u64) needs { std.Unsafe, winda.sys.Com } {
+    let t = winda.sys.r64(r + 16)
+    if t == 0 { winda.sys.w32(effect, 0) } else { let _ = winda.sys.Com.c4(winda.sys.slot(t, 4), t, keys, at, effect) }
+}
+
+@c_fn("winda_drag_enter")
+priv fn on_drag_enter(this: u64, data: u64, keys: u32, at: u64, effect: u64) -> i32 {
+    provide { std.Unsafe } { provide { Callbacks, winda.sys.Api, winda.sys.Com } {
+        let r = winda.sys.r64(winda.sys.r64(this + 8) + 32)
+        winda.sys.release(winda.sys.r64(r))
+        winda.sys.w64(r, winda.sys.cast(data, "0000010e-0000-0000-c000-000000000046") ?? 0)
+        drag_to(this, keys.to_u64(), at, effect, true)
+        let h = winda.sys.r64(r + 32)
+        winda.sys.w64(r + 40, at)
+        if h != 0 { let _ = winda.sys.Com.c5(winda.sys.slot(h, 3), h, winda.sys.r64(r + 24), winda.sys.r64(r), r + 40, winda.sys.r32(effect).to_u64()) }
+        0
+    } }
+}
+
+@c_fn("winda_drag_over")
+priv fn on_drag_over(this: u64, keys: u32, at: u64, effect: u64) -> i32 {
+    provide { std.Unsafe } { provide { Callbacks, winda.sys.Api, winda.sys.Com } {
+        drag_to(this, keys.to_u64(), at, effect, false)
+        let r = winda.sys.r64(winda.sys.r64(this + 8) + 32)
+        let h = winda.sys.r64(r + 32)
+        winda.sys.w64(r + 40, at)
+        if h != 0 { let _ = winda.sys.Com.c3(winda.sys.slot(h, 5), h, r + 40, winda.sys.r32(effect).to_u64()) }
+        0
+    } }
+}
+
+@c_fn("winda_drag_leave")
+priv fn on_drag_leave(this: u64) -> i32 {
+    provide { std.Unsafe } { provide { Callbacks, winda.sys.Api, winda.sys.Com } {
+        let b = winda.sys.r64(this + 8)
+        let r = winda.sys.r64(b + 32)
+        drag_end(r, true)
+        let h = winda.sys.r64(r + 32)
+        if h != 0 { let _ = winda.sys.Com.c1(winda.sys.slot(h, 4), h) }
+        if winda.sys.r64(r) != 0 { winda.shell.drop_label(winda.sys.r64(r), 0, "", false, false) }
+        winda.sys.release(winda.sys.r64(r))
+        winda.sys.w64(r, 0)
+        run_event(winda.sys.r64(b + 40), winda.app.EV_DROPPED, 0, 0, 0)
+    } }
+}
+
+@c_fn("winda_drop")
+priv fn on_drop(this: u64, data: u64, keys: u32, at: u64, effect: u64) -> i32 {
+    provide { std.Unsafe } { provide { Callbacks, winda.sys.Api, winda.sys.Com } {
+        let b = winda.sys.r64(this + 8)
+        let r = winda.sys.r64(b + 32)
+        let t = winda.sys.r64(r + 16)
+        let h = winda.sys.r64(r + 32)
+        winda.sys.w64(r + 40, at)
+        // The picture goes away before the shell asks anything.
+        if h != 0 { let _ = winda.sys.Com.c4(winda.sys.slot(h, 6), h, data, r + 40, winda.sys.r32(effect).to_u64()) }
+        if t == 0 { winda.sys.w32(effect, 0) } else { let _ = winda.sys.Com.c5(winda.sys.slot(t, 6), t, data, keys.to_u64(), at, effect) }
+        drag_end(r, false)
+        winda.sys.release(winda.sys.r64(r))
+        winda.sys.w64(r, 0)
+        run_event(winda.sys.r64(b + 40), winda.app.EV_DROPPED, 0, 0, 0)
+    } }
+}
+
+@c_fn("winda_launched")
+priv fn on_launched(this: u64, _args: u64) -> i32 {
+    provide { std.Unsafe } { provide { Callbacks, winda.sys.Api, winda.sys.Com } {
+        run_event(winda.sys.r64(winda.sys.r64(this + 8) + 40), winda.app.EV_START, 0, 0, 0)
+    } }
+}
+
+/// Every delegate points here. Its block says which event it is.
+@c_fn("winda_event")
+priv fn on_event(this: u64, sender: u64, args: u64) -> i32 {
+    provide { std.Unsafe } { provide { Callbacks, winda.sys.Api, winda.sys.Com } {
+        let b = winda.sys.r64(this + 8)
+        let ev = winda.sys.r64(b + 16)
+        let state = winda.sys.r64(b + 40)
+        if ev == EV_APPLICATION {
+            try { create_app(state)? } catch { e => { report("application", e); return e.hr } }
+            return 0
+        }
+        run_event(state, ev, winda.sys.r64(b + 32), sender, args)
+    } }
+}
+
+priv const EV_APPLICATION: u64 = 1000
+
+/// A WinRT delegate that raises event `ev` with `arg`. Typed handlers all share its method layout.
+/// Only the timer asks for its own handler type, so that is the id it answers to.
+pub fn delegate(ev: u64, arg: u64, state: u64) -> u64 needs { std.Unsafe, Callbacks, winda.sys.Api } {
+    let t = vtable([Callbacks.query().raw(), Callbacks.addref().raw(), Callbacks.release().raw(), Callbacks.event().raw()])
+    let b = make_object([t], ["2182a2ac-7545-566a-984f-b10f07bab089"])
+    winda.sys.w64(b + 16, ev)
+    winda.sys.w64(b + 32, arg)
+    winda.sys.w64(b + 40, state)
+    b + HEAD
+}
+
+priv fn create_app(state: u64) needs { std.Unsafe, Callbacks, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let q = Callbacks.query().raw()
+    let a = Callbacks.addref().raw()
+    let r = Callbacks.release().raw()
+    let n = Callbacks.nop().raw()
+    let b = make_object(
+        [
+            vtable([q, a, r, n, n, n, Callbacks.launched().raw()]),
+            vtable([q, a, r, n, n, n, Callbacks.type_of().raw(), Callbacks.type_named().raw(), Callbacks.xmlns().raw()]),
+        ],
+        ["a33e81ef-c665-503b-8827-d27ef1720a06", "a96251f0-2214-5d53-8746-ce99a2593cd7"],
+    )
+    winda.sys.w64(b + 40, state)
+    let raw = winda.sys.activate("Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider")?
+    winda.sys.w64(b + 16, winda.sys.cast(raw, "a96251f0-2214-5d53-8746-ce99a2593cd7")?)
+    let f = winda.sys.factory("Microsoft.UI.Xaml.Application", "9fd96657-5294-5a65-a1db-4fea143597da")?
+    let cell = winda.sys.Api.calloc(1, 8)
+    winda.sys.ok(winda.sys.Com.c4(winda.sys.slot(f, 6), f, b + HEAD, b + 8, cell), 6)?
+}
+
+priv fn bootstrap() -> i32 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let name = winda.sys.wide("Microsoft.WindowsAppRuntime.Bootstrap.dll")
+    // LOAD_LIBRARY_SEARCH_APPLICATION_DIR
+    let dll = winda.sys.Api.load_library(name, 0, 0x200)
+    if dll == 0 { return -1 }
+    let f = winda.sys.Api.get_proc(dll, c"MddBootstrapInitialize2")
+    // Release 2.0, stable channel, any version, no options.
+    winda.sys.Com.c4(f, 0x00020000, 0, 0, 0)
+}
+
+pub fn main() -> u8 {
+    let args: Vec<str> = provide { std.sys.Host } { std.os.args() }
+    // A tab dragged out of another window passes the place for its own.
+    let at: u64 = 0
+    if args.len() > 1 {
+        let n = std.num.parse_u64(args[args.len() - 1]) ?? 0
+        // Both halves of a place are screen coordinates, so it is never a small number.
+        if n > 0xFFFFFFFF { at = n; let _ = (try args.pop()).ok() }
+    }
+    // File Explorer takes a path with spaces without quotes too.
+    let start = std.text.join(args, " ")
+    provide { std.Unsafe } { provide { Callbacks, winda.sys.Api, winda.sys.Com } {
+        let _ = winda.sys.Api.on_crash(0, Callbacks.crash().raw())
+        let _ = winda.sys.Api.ro_initialize(0)
+        // Drag and drop needs OLE as well.
+        let _ = winda.sys.Api.ole_initialize(0)
+        let hr = bootstrap()
+        if hr < 0 { report("runtime", winda.sys.ComError { hr, at: 0 }); return 2 }
+        // The low ten bits are the language; 0x15 is Polish.
+        let pl = winda.sys.Api.ui_language() & 0x3FF == 0x15
+        let state = std.hot.box_new(winda.app.State.new(start, pl))
+        std.hot.with_box_mut<winda.app.State, ()>(state) { mut s => winda.app.set_me(mut s, state); s.at = at }
+        try {
+            let statics = winda.sys.factory("Microsoft.UI.Xaml.Application", winda.api.APPLICATION_STATICS)?
+            winda.sys.put(statics, winda.api.APPLICATION_STATICS_START, delegate(EV_APPLICATION, 0, state))?
+        } catch { e => { report("start", e); return 3 } }
+    } }
+    0
+}

@@ -1,0 +1,3309 @@
+/// The file explorer itself: its state, and what every event does to it.
+namespace winda.app
+
+pub bundle Os = { winda.sys.Api, winda.sys.Com, winda.Callbacks }
+
+const HOME: str = "::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}"
+const QUICK: str = "shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}"
+const COMPUTER: str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+const NETWORK: str = "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}"
+const LINUX: str = "::{B2B4A4D1-2754-4140-A2EB-9A76D9D7CDC6}"
+
+// Events. A delegate carries one of these and an argument.
+pub const EV_START: u64 = 1
+pub const EV_ACT: u64 = 2
+const EV_ROW: u64 = 3
+const EV_SELECT: u64 = 4
+const EV_OPEN: u64 = 5
+const EV_CONTEXT: u64 = 6
+const EV_NAV_ROW: u64 = 7
+const EV_NAV_TAP: u64 = 8
+const EV_CRUMB: u64 = 9
+const EV_CRUMB_MENU: u64 = 10
+const EV_ADDRESS_TAP: u64 = 11
+const EV_ADDRESS_KEY: u64 = 12
+const EV_ADDRESS_LEFT: u64 = 13
+const EV_KEY: u64 = 14
+const EV_TAB: u64 = 15
+const EV_TAB_ADD: u64 = 16
+const EV_TAB_CLOSE: u64 = 17
+const EV_TICK: u64 = 18
+const EV_SORT: u64 = 19
+const EV_COL_DRAG: u64 = 20
+const EV_NAV_DRAG: u64 = 21
+const EV_SEARCH: u64 = 22
+const EV_RENAME_KEY: u64 = 23
+const EV_RENAME_LEFT: u64 = 24
+const EV_SUBFOLDER: u64 = 25
+const EV_RESIZE: u64 = 26
+const EV_NAV_HOVER: u64 = 27
+const EV_PRESS: u64 = 29
+const EV_MOVE: u64 = 30
+const EV_LIFT: u64 = 31
+/// After a drag or a drop: the folder may have changed.
+pub const EV_DROPPED: u64 = 32
+const EV_TAP: u64 = 33
+const EV_TAB_OUT: u64 = 34
+const EV_TAB_MOVED: u64 = 35
+
+// Commands, the argument of `EV_ACT`.
+const BACK: u64 = 1
+const FORWARD: u64 = 2
+const UP: u64 = 3
+const REFRESH: u64 = 4
+const NEW: u64 = 5
+const CUT: u64 = 6
+const COPY: u64 = 7
+const PASTE: u64 = 8
+pub const RENAME: u64 = 9
+const SHARE: u64 = 10
+const DELETE: u64 = 11
+const SORT: u64 = 12
+const VIEW: u64 = 13
+const MORE: u64 = 14
+const PREVIEW: u64 = 15
+const NEW_FOLDER: u64 = 20
+const NEW_TEXT: u64 = 21
+const ASCENDING: u64 = 50
+const DESCENDING: u64 = 51
+const MODE: u64 = 60
+const SHOW_HIDDEN: u64 = 70
+const SHOW_NAV: u64 = 152
+const COMPACT: u64 = 153
+const SHOW_EXTENSIONS: u64 = 154
+const SELECT_ALL: u64 = 71
+const SELECT_NONE: u64 = 72
+const INVERT: u64 = 73
+const PROPERTIES: u64 = 74
+const OPTIONS: u64 = 75
+const OPEN: u64 = 80
+const OPEN_TAB: u64 = 81
+const OPEN_WINDOW: u64 = 82
+const OPEN_WITH: u64 = 83
+const COPY_PATH: u64 = 84
+const PIN: u64 = 85
+const CLASSIC: u64 = 86
+const NEW_TAB: u64 = 87
+const CLOSE_TAB: u64 = 88
+const FILTER: u64 = 100
+const FILTER_BY: u64 = 101
+const PIVOT: u64 = 110
+const FOLD: u64 = 115
+const SORT_COL: u64 = 120
+const GROUP_COL: u64 = 130
+const GROUP_NONE: u64 = 140
+const GROUP_UP: u64 = 141
+const GROUP_DOWN: u64 = 142
+const UNDO: u64 = 143
+const PREVIEW_PANE: u64 = 151
+const REDO: u64 = 144
+const DETAILS_PANE: u64 = 145
+const WALLPAPER: u64 = 146
+const EXTRACT: u64 = 155
+const NET_OPEN: u64 = 156
+const NET_CLOSE: u64 = 157
+const NET_CENTER: u64 = 158
+const TURN_LEFT: u64 = 147
+const FAVORITE: u64 = 148
+const ZIP: u64 = 149
+const PIN_HERE: u64 = 150
+// Entries of the background menu that open a menu of their own.
+const VIEW_SUB: u64 = 160
+const SORT_SUB: u64 = 161
+const GROUP_SUB: u64 = 162
+const NEW_SUB: u64 = 163
+const NEW_ITEM: u64 = 200
+const EXTENSION: u64 = 400
+
+/// The columns of the Sort and Group by menus; the last five are under More.
+const SORTS: [u32; 8] = [10, 14, 4, 12, 15, 1004, 1005, 1002]
+/// Rows from this number on are group headers.
+const HEAD: u64 = 0x100000
+const EDIT_ADDRESS: u64 = 89
+
+// View modes, in the order of the View menu.
+const EXTRA_LARGE: u64 = 0
+const LARGE: u64 = 1
+const MEDIUM: u64 = 2
+const SMALL: u64 = 3
+const LIST: u64 = 4
+const DETAILS: u64 = 5
+const TILES: u64 = 6
+const CONTENT: u64 = 7
+const LIBRARIES: str = "::{031E4825-7B94-4DC3-B131-E946B44C8DD5}"
+const BIN: str = "::{645FF040-5081-101B-9F08-00AA002F954E}"
+const ROOT: str = "shell:Desktop"
+const HOME_PAGE: u64 = 8
+/// File Explorer opens the menus of the command row 7 pixels lower than WinUI does by itself.
+const DROP: str = "<MenuFlyout.MenuFlyoutPresenterStyle><Style TargetType=\"MenuFlyoutPresenter\" BasedOn=\"{StaticResource DefaultMenuFlyoutPresenterStyle}\"><Setter Property=\"Margin\" Value=\"0,7,0,0\"/></Style></MenuFlyout.MenuFlyoutPresenterStyle>"
+const DRIVES: u64 = 9
+
+struct Tab { place: str, back: Vec<str>, fwd: Vec<str>, el: u64 }
+struct Col { id: u32, w: f64 }
+struct NavRow { item: u64 = 0, name: str = "", place: str = "", depth: u64 = 0, pinned: bool = false, line: bool = false, open: bool = false, parent: bool = false, quick: bool = false }
+
+/// How one folder is sorted and grouped, and its columns.
+struct Look { sort: u32, desc: bool, group: u32, group_desc: bool, cols: Vec<Col> }
+
+priv fn plain_cols() -> Vec<Col> { [Col { id: winda.shell.COL_NAME, w: 272.0 }, Col { id: winda.shell.COL_SIZE, w: 113.0 }, Col { id: winda.shell.COL_TYPE, w: 80.0 }, Col { id: winda.shell.COL_DATE, w: 119.0 }] }
+
+/// Whether a path is a ZIP file or a folder inside one.
+priv fn in_zip(place: str) -> bool { let p = std.text.lower(place); p.ends_with(".zip") || p.contains(".zip\\") }
+
+test "a ZIP is known by its path" {
+    assert in_zip("C:\\a\\b.ZIP")
+    assert in_zip("C:\\b.zip\\inner")
+    assert !in_zip("C:\\b.zipped")
+}
+
+/// The Downloads folder starts with the newest files on top, grouped by date. The Recycle Bin says where its items came from. Every other folder starts by name.
+priv fn first_look(downloads: bool, bin: bool, zip: bool) -> Look {
+    if zip { return Look { sort: winda.shell.COL_NAME, desc: false, group: 0, group_desc: false, cols: [Col { id: winda.shell.COL_NAME, w: 240.0 }, Col { id: winda.shell.COL_TYPE, w: 160.0 }, Col { id: winda.shell.COL_PACKED, w: 128.0 }, Col { id: winda.shell.COL_LOCKED, w: 80.0 }, Col { id: winda.shell.COL_SIZE, w: 128.0 }, Col { id: winda.shell.COL_RATIO, w: 80.0 }, Col { id: winda.shell.COL_DATE, w: 160.0 }] } }
+    if bin { return Look { sort: winda.shell.COL_NAME, desc: false, group: 0, group_desc: false, cols: [Col { id: winda.shell.COL_NAME, w: 366.0 }, Col { id: winda.shell.COL_FROM, w: 240.0 }, Col { id: winda.shell.COL_DELETED, w: 160.0 }, Col { id: winda.shell.COL_SIZE, w: 149.0 }, Col { id: winda.shell.COL_TYPE, w: 120.0 }, Col { id: winda.shell.COL_DATE, w: 144.0 }] } }
+    if !downloads { return Look { sort: winda.shell.COL_NAME, desc: false, group: 0, group_desc: false, cols: plain_cols() } }
+    let d = winda.shell.COL_DATE
+    Look { sort: d, desc: true, group: d, group_desc: true, cols: [Col { id: winda.shell.COL_NAME, w: 272.0 }, Col { id: d, w: 144.0 }, Col { id: winda.shell.COL_TYPE, w: 120.0 }, Col { id: winda.shell.COL_SIZE, w: 80.0 }] }
+}
+
+pub struct State {
+    me: u64 = 0
+    start: str
+    pl: bool
+    dark: bool = false
+    scale: f64 = 1.0
+    win: u64 = 0
+    hwnd: u64 = 0
+    root: u64 = 0
+    list: u64 = 0
+    tiles: u64 = 0
+    nav_el: u64 = 0
+    tabs_el: u64 = 0
+    quick: u64 = 0
+    home_files: u64 = 0
+    pivot: u64 = 0
+    filter: u64 = 0
+    fold: u64 = 0
+    modes: Map<str, u64> = Map.new()
+    tabs: Vec<Tab> = []
+    cur: u64 = 0
+    folder: u64 = 0
+    items: Vec<winda.shell.Entry> = []
+    crumbs: Vec<str> = []
+    sort: u32 = winda.shell.COL_NAME
+    desc: bool = false
+    cols: Vec<Col> = []
+    nav: Vec<NavRow> = []
+    nav_pick: str = ""
+    list_w: f64 = 200.0
+    new_menu: u64 = 0
+    new_pop: u64 = 0
+    new_ids: Vec<u64> = []
+    nav_hover: bool = false
+    icons: Map<u64, u64> = Map.new()
+    thumbs: Vec<u64> = []
+    watch: u64 = 0
+    dirty: u64 = 0
+    redraw: bool = false
+    hidden: bool = false
+    nav_on: bool = true
+    nav_w: f64 = 158.0
+    compact: bool = false
+    endings: bool = true
+    rename_at: Option<u64> = .None
+    rename_box: u64 = 0
+    select_new: Vec<str> = []
+    query: str = ""
+    group: u32 = 0
+    group_desc: bool = false
+    /// The looks of the folders left behind, by place, and the place of the Downloads folder.
+    looks: Map<str, Look> = Map.new()
+    downloads: str = ""
+    look_of: str = ""
+    /// The scroller inside the list, and how far right it is.
+    list_view: u64 = 0
+    list_x: f64 = 0.0
+    groups: Vec<str> = []
+    /// Icon views: the names cut into lines, the height of every row, the columns, and the widths of letters.
+    lines: Vec<str> = []
+    tall: Vec<u64> = []
+    across: u64 = 1
+    tile_w: f64 = 0.0
+    letters: Map<str, u64> = Map.new()
+    /// The ticks left to wait for the tiles of an icon view.
+    await_tiles: u64 = 0
+    /// Whether the warning in Network was closed.
+    net_closed: bool = false
+    short_paths: Vec<str> = []
+    /// Whether the icon view has the panel for uneven rows now.
+    rough: bool = false
+    grids: u64 = 0
+    names: u64 = 0
+    rows: Vec<u64> = []
+    closed: Vec<str> = []
+    pane: u64 = 0
+    /// The preview at the side, its place in the window, and the ticks until the next one opens.
+    viewer: winda.shell.Viewer = winda.shell.Viewer {}
+    view_at: winda.shell.Place = winda.shell.Place {}
+    view_in: u64 = 0
+    /// The folder to open on the next tick.
+    next: str = ""
+    /// The item to select there.
+    next_pick: str = ""
+    /// Set while files of this window are being dragged.
+    pub own_drag: bool = false
+    pane_last: u64 = 1
+    extensions: Option<Vec<winda.shell.Extension>> = .None
+    commands: Vec<u64> = []
+    /// The list takes the keyboard on the next tick, once its rows exist.
+    focus: bool = false
+    /// The groups of an icon view, each an `ItemsControl` that only holds its items.
+    group_els: Vec<u64> = []
+    /// Where the window opens, as two 32-bit numbers. 0 leaves it to Windows.
+    pub at: u64 = 0
+    /// The open right-click menu.
+    flyout: u64 = 0
+    box_on: bool = false
+    /// Whether a pull is dealt with: 0 before the pointer has moved 4 pixels, 2 after.
+    grab: u64 = 0
+    /// Whether the pointer was over a file before the button went down, and where it was.
+    grab_file: bool = false
+    grab_x: f64 = 0.0
+    grab_y: f64 = 0.0
+    box_x: f64 = 0.0
+    box_y: f64 = 0.0
+    box_keep: Vec<u64> = []
+    drop_row: u64 = 0
+    /// Files to drag as soon as the running event is over.
+    pub drag: u64 = 0
+    /// Ticks until the classic menu opens, which happens at 1. A flyout that is still closing would close it too.
+    pub classic: u64 = 0
+    /// Where the classic menu opens, as a screen point. 0 is at the pointer.
+    pub menu_at: u64 = 0
+    search_todo: Vec<u64> = []
+    subfolders: Vec<str> = []
+}
+
+pub fn State.new(start: str, pl: bool) -> State {
+    State {
+        start: start.clone(), pl,
+        cols: plain_cols(),
+    }
+}
+
+priv fn t(s: State, en: str, pl: str) -> str { winda.view.tr(s.pl, en, pl) }
+
+/// Adds a handler to an event of `obj`.
+priv fn on(s: State, obj: u64, iid: str, n: u64, ev: u64, arg: u64) needs { std.Unsafe, Os } {
+    let p = winda.sys.cast(obj, iid) ?? 0
+    if p == 0 { return }
+    let token = winda.sys.Api.calloc(1, 8)
+    let hr = winda.sys.Com.c3(winda.sys.slot(p, n), p, winda.delegate(ev, arg, s.me), token)
+    if hr < 0 { let _ = winda.sys.Api.log(2, "handler $ev refused: $hr\n") }
+    winda.sys.Api.free(token)
+    winda.sys.release(p)
+}
+
+priv fn on_click(s: State, obj: u64, ev: u64, arg: u64) needs { std.Unsafe, Os } {
+    on(s, obj, winda.api.BUTTON_BASE, winda.api.BUTTON_BASE_ADD_CLICK, ev, arg)
+}
+
+priv fn el(s: State, name: str) -> u64 needs { std.Unsafe, Os } { winda.ui.find(s.root, name) }
+
+priv fn view_el(s: State) -> u64 { let m = mode(s); if m == DETAILS { s.list } else if m == HOME_PAGE { s.home_files } else { s.tiles } }
+
+/// The lists on screen. The Home page has two.
+priv fn views(s: State) -> Vec<u64> { if mode(s) == HOME_PAGE { [s.quick, s.home_files] } else { [view_el(s)] } }
+
+/// The item behind a row of the list. Group headers give a number past every item.
+priv fn item_at(s: State, row: u64) -> u64 { if row >= HEAD || s.rows.len() == 0 { row } else if row < s.rows.len() { s.rows[row] } else { 0xFFFFFFFF } }
+
+priv fn row_of(s: State, item: u64) -> u64 {
+    if s.rows.len() == 0 { return item }
+    for i in 0..s.rows.len() { if s.rows[i] == item { return i } }
+    HEAD
+}
+
+/// The item under the pointer.
+priv fn hit(s: State, args: u64) -> Option<u64> needs { std.Unsafe, Os } {
+    let r: Option<u64> = winda.ui.event_index(args)
+    if r is .Some(n) { .Some(item_at(s, n)) } else { .None }
+}
+
+/// Every folder keeps the view chosen for it. This PC starts with tiles.
+priv fn mode(s: State) -> u64 {
+    if s.tabs.len() == 0 || s.query != "" { return DETAILS }
+    let p = s.tabs[s.cur].place
+    if p.starts_with(HOME) { return HOME_PAGE }
+    if (p == ROOT || p == LIBRARIES || p.starts_with(NETWORK)) && !s.modes.contains(p) { return TILES }
+    let m = s.modes.lookup(p) ?? (if p == COMPUTER { TILES } else { DETAILS })
+    if m == TILES && p == COMPUTER { DRIVES } else { m }
+}
+priv fn tile_px(m: u64) -> f64 { match m { 0 => 256.0, 1 => 96.0, 2 => 48.0, 6 => 48.0, 9 => 48.0, 7 => 32.0, _ => 16.0 } }
+
+/// Creates the window and loads the first folder.
+pub fn start(mut s: State) needs { std.Unsafe, Os } fails { winda.sys.ComError } {
+    let statics = winda.sys.factory("Microsoft.UI.Xaml.Application", winda.api.APPLICATION_STATICS)?
+    let app = winda.sys.get(statics, winda.api.APPLICATION_STATICS_GET_CURRENT)?
+    s.dark = winda.sys.get(app, winda.api.APPLICATION_GET_REQUESTED_THEME)? & 0xFF == 1
+    let res = winda.sys.get(app, winda.api.APPLICATION_GET_RESOURCES)?
+    let controls = winda.sys.activate("Microsoft.UI.Xaml.Controls.XamlControlsResources")?
+    let merged = winda.sys.get(res, winda.api.RESOURCE_DICTIONARY_GET_MERGED_DICTIONARIES)?
+    winda.ui.append(merged, winda.sys.cast(controls, winda.api.RESOURCE_DICTIONARY)?)
+    // TabView looks for its tab widths in the application's resources only.
+    let tab_sizes = winda.ui.load("<ResourceDictionary><Thickness x:Key=\"TabViewItemHeaderPadding\">8,2,4,4</Thickness><x:Double x:Key=\"TabViewItemMinWidth\">100</x:Double><x:Double x:Key=\"CommandBarOverflowMaxWidth\">640</x:Double><x:Double x:Key=\"FlyoutThemeMaxWidth\">640</x:Double><x:Double x:Key=\"TabViewItemMaxWidth\">240</x:Double><x:Boolean x:Key=\"ListViewBaseItemRoundedChromeEnabled\">False</x:Boolean></ResourceDictionary>")?
+    winda.ui.append(merged, winda.sys.cast(tab_sizes, winda.api.RESOURCE_DICTIONARY)?)
+
+    s.grids = winda.sys.factory("Microsoft.UI.Xaml.Controls.VariableSizedWrapGrid", winda.api.VARIABLE_SIZED_WRAP_GRID_STATICS)?
+    s.names = winda.sys.factory("Microsoft.UI.Xaml.Automation.AutomationProperties", winda.api.AUTOMATION_PROPERTIES_STATICS)?
+    s.win = compose("Microsoft.UI.Xaml.Window", winda.api.WINDOW_FACTORY)?
+    s.root = winda.ui.load(winda.view.window(s.pl, s.dark))?
+    winda.sys.put(s.win, winda.api.WINDOW_PUT_CONTENT, winda.sys.cast(s.root, winda.api.UI_ELEMENT)?)?
+    winda.sys.put(s.win, winda.api.WINDOW_PUT_EXTENDS_CONTENT_INTO_TITLE_BAR, 1)?
+    let mica = winda.ui.load("<MicaBackdrop Kind=\"BaseAlt\"/>")?
+    winda.ui.set(s.win, winda.api.WINDOW2, winda.api.WINDOW2_PUT_SYSTEM_BACKDROP, winda.sys.cast(mica, "5aeed5c4-37ac-5852-b73f-1b76ebc3205f") ?? 0)
+    let native = winda.sys.cast(s.win, "eecdbf0e-bae9-4cb6-a68e-9598e1cb57bb")?
+    s.hwnd = winda.sys.get(native, 3)?
+    if s.at != 0 { move_to(s, s.at) }
+    s.scale = winda.sys.Api.window_dpi(s.hwnd).to_f64() / 96.0
+    s.list = el(s, "List")
+    s.hidden = winda.shell.setting("Hidden", 2) == 1
+    s.compact = winda.shell.setting("UseCompactMode", 0) == 1
+    s.endings = winda.shell.setting("HideFileExt", 1) == 0
+    s.tiles = el(s, "Tiles")
+    s.nav_el = el(s, "Nav")
+    s.quick = el(s, "Quick")
+    s.home_files = el(s, "HomeFiles")
+    s.tabs_el = el(s, "Tabs")
+    winda.sys.put(s.win, winda.api.WINDOW_SET_TITLE_BAR, winda.sys.cast(el(s, "Drag"), winda.api.UI_ELEMENT)?)?
+    let app_win = winda.ui.get(s.win, winda.api.WINDOW2, winda.api.WINDOW2_GET_APP_WINDOW)
+    let w = (1200.0 * s.scale).to_u64()
+    let h = (760.0 * s.scale).to_u64()
+    let _ = winda.sys.Com.c2(winda.sys.slot(app_win, winda.api.APP_WINDOW_RESIZE), app_win, (h << 32) | w)
+
+    let _ = winda.sys.Api.drop_revoke(s.hwnd)
+    let _ = winda.sys.Api.drop_register(s.hwnd, winda.drop_object(s.me, s.hwnd))
+    winda.accept_tabs(s.hwnd, s.me)
+    wire(s)
+    fill_nav(mut s)
+    let first = if s.start == "" { HOME.clone() } else { s.start.clone() }
+    add_tab(mut s, first)
+    // A start folder that is gone leaves nothing to show.
+    if s.folder == 0 { go(mut s, HOME.clone()) }
+    winda.sys.call(s.win, winda.api.WINDOW_ACTIVATE)?
+}
+
+/// Creates an object of a class that is made through a composable factory.
+priv fn compose(class: str, iid: str) -> u64 needs { std.Unsafe, Os } fails { winda.sys.ComError } {
+    let f = winda.sys.factory(class, iid)?
+    let c = winda.sys.Api.calloc(2, 8)
+    let hr = winda.sys.Com.c4(winda.sys.slot(f, 6), f, 0, c, c + 8)
+    let v = winda.sys.r64(c + 8)
+    winda.sys.Api.free(c)
+    winda.sys.release(f)
+    winda.sys.ok(hr, 6)?
+    v
+}
+
+priv fn wire(s: State) needs { std.Unsafe, Os } {
+    let buttons: Vec<(str, u64)> = [
+        ("Back", BACK), ("Forward", FORWARD), ("Up", UP), ("Refresh", REFRESH), ("New", NEW), ("Cut", CUT), ("Copy", COPY), ("Paste", PASTE), ("Rename", RENAME),
+        ("Share", SHARE), ("Delete", DELETE), ("Sort", SORT), ("View", VIEW), ("More", MORE), ("Preview", PREVIEW), ("Wallpaper", WALLPAPER), ("Extract", EXTRACT), ("NetText", NET_OPEN), ("NetClose", NET_CLOSE), ("TurnLeft", TURN_LEFT), ("InfoShare", SHARE), ("InfoProperties", PROPERTIES), ("ToDetails", MODE + DETAILS), ("ToLarge", MODE + LARGE),
+    ]
+    for b in buttons { on_click(s, el(s, b.0), EV_ACT, b.1) }
+    let ue = winda.api.UI_ELEMENT
+    for i in 0..3 { on_click(s, el(s, "Pill$i"), EV_ACT, PIVOT + i) }
+    for i in 0..2 { on_click(s, el(s, "Fold$i"), EV_ACT, FOLD + i) }
+    on_click(s, el(s, "Filter"), EV_ACT, FILTER)
+    for v in [s.list, s.tiles, s.quick, s.home_files] {
+        on(s, v, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_ADD_CONTAINER_CONTENT_CHANGING, EV_ROW, 0)
+        on(s, v, winda.api.SELECTOR, winda.api.SELECTOR_ADD_SELECTION_CHANGED, EV_SELECT, 0)
+        on(s, v, ue, winda.api.UI_ELEMENT_ADD_DOUBLE_TAPPED, EV_OPEN, 0)
+    }
+    on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_RIGHT_TAPPED, EV_CONTEXT, 0)
+    on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_POINTER_PRESSED, EV_PRESS, 0)
+    on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_POINTER_MOVED, EV_MOVE, 0)
+    on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_POINTER_RELEASED, EV_LIFT, 0)
+    on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_POINTER_CAPTURE_LOST, EV_LIFT, 0)
+    on(s, s.nav_el, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_ADD_CONTAINER_CONTENT_CHANGING, EV_NAV_ROW, 0)
+    on(s, s.nav_el, ue, winda.api.UI_ELEMENT_ADD_TAPPED, EV_NAV_TAP, 0)
+    on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_TAPPED, EV_TAP, 0)
+    on(s, s.nav_el, ue, winda.api.UI_ELEMENT_ADD_POINTER_ENTERED, EV_NAV_HOVER, 1)
+    on(s, s.nav_el, ue, winda.api.UI_ELEMENT_ADD_POINTER_EXITED, EV_NAV_HOVER, 0)
+    on(s, el(s, "Address"), ue, winda.api.UI_ELEMENT_ADD_TAPPED, EV_ADDRESS_TAP, 0)
+    on(s, el(s, "Address"), winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_ADD_SIZE_CHANGED, EV_RESIZE, 0)
+    on(s, el(s, "Files"), winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_ADD_SIZE_CHANGED, EV_RESIZE, 0)
+    on(s, el(s, "AddressBox"), ue, winda.api.UI_ELEMENT_ADD_KEY_DOWN, EV_ADDRESS_KEY, 0)
+    on(s, el(s, "AddressBox"), ue, winda.api.UI_ELEMENT_ADD_LOST_FOCUS, EV_ADDRESS_LEFT, 0)
+    on(s, s.root, ue, winda.api.UI_ELEMENT_ADD_PREVIEW_KEY_DOWN, EV_KEY, 0)
+    on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_SELECTION_CHANGED, EV_TAB, 0)
+    on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_TAB_DROPPED_OUTSIDE, EV_TAB_OUT, 0)
+    on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_TAB_DRAG_COMPLETED, EV_TAB_MOVED, 0)
+    on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_ADD_TAB_BUTTON_CLICK, EV_TAB_ADD, 0)
+    on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_TAB_CLOSE_REQUESTED, EV_TAB_CLOSE, 0)
+    on(s, el(s, "Split"), winda.api.THUMB, winda.api.THUMB_ADD_DRAG_DELTA, EV_NAV_DRAG, 0)
+    on(s, el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_ADD_QUERY_SUBMITTED, EV_SEARCH, 0)
+    let q = winda.sys.get(s.win, winda.api.WINDOW_GET_DISPATCHER_QUEUE) ?? 0
+    let timer = winda.sys.get(q, winda.api.DISPATCHER_QUEUE_CREATE_TIMER) ?? 0
+    // 40 ms, in units of 100 ns.
+    winda.ui.set(timer, winda.api.DISPATCHER_QUEUE_TIMER, winda.api.DISPATCHER_QUEUE_TIMER_PUT_INTERVAL, 400000)
+    on(s, timer, winda.api.DISPATCHER_QUEUE_TIMER, winda.api.DISPATCHER_QUEUE_TIMER_ADD_TICK, EV_TICK, 0)
+    winda.ui.call(timer, winda.api.DISPATCHER_QUEUE_TIMER, winda.api.DISPATCHER_QUEUE_TIMER_START)
+}
+
+/// Runs one event. Events raised while another one runs are dropped by the caller.
+pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { std.Unsafe, Os } fails { winda.sys.ComError } {
+    match ev {
+        1 => start(mut s)?
+        2 => act(mut s, arg)
+        3 => row(mut s, args)
+        4 => selection_changed(mut s)
+        5 => { if head_hit(s, args) is .Some(g) { toggle_group(mut s, g) } else if hit(s, args) is .Some(n) { if n < s.items.len() { act(mut s, OPEN) } } }
+        33 => head_tap(mut s, args)
+        34 => tab_out(mut s, args)
+        35 => tab_order(mut s)
+        6 => context(mut s, args)
+        7 => nav_row(mut s, args)
+        8 => nav_tap(mut s, args)
+        9 => { let p = s.crumbs[arg].clone(); go(mut s, p) }
+        10 => crumb_menu(mut s, arg)
+        11 => edit_address(mut s)
+        12 => address_key(mut s, args)
+        13 => { winda.ui.show(el(s, "AddressBox"), false); winda.ui.show(el(s, "Crumbs"), true) }
+        14 => key(mut s, args)
+        15 => tab_changed(mut s)
+        16 => add_tab(mut s, HOME.clone())
+        17 => {
+            let tab = winda.ui.get(args, winda.api.TAB_VIEW_TAB_CLOSE_REQUESTED_EVENT_ARGS, winda.api.TAB_VIEW_TAB_CLOSE_REQUESTED_EVENT_ARGS_GET_TAB)
+            for i in 0..s.tabs.len() { if same(s.tabs[i].el, tab) { close_tab(mut s, i); return } }
+        }
+        18 => tick(mut s)
+        19 => sort_by(mut s, arg.to_u32())
+        20 => {
+            let d = winda.ui.get_f(args, winda.api.DRAG_DELTA_EVENT_ARGS, winda.api.DRAG_DELTA_EVENT_ARGS_GET_HORIZONTAL_CHANGE)
+            s.cols[arg].w = std.num.max(s.cols[arg].w + d, 32.0)
+            widths(s)
+            refill(mut s)
+        }
+        21 => {
+            let d = winda.ui.get_f(args, winda.api.DRAG_DELTA_EVENT_ARGS, winda.api.DRAG_DELTA_EVENT_ARGS_GET_HORIZONTAL_CHANGE)
+            let c = el(s, "NavColumn")
+            let w = winda.ui.get_f(s.nav_el, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) + 4.0
+            s.nav_w = std.num.max(w + d, 32.0)
+            grid_width(c, s.nav_w)
+        }
+        22 => search(mut s)
+        23 => rename_key(mut s, args)
+        24 => rename_done(mut s, true)
+        25 => { let p = s.subfolders[arg].clone(); go(mut s, p) }
+        26 => { fit_crumbs(s); fit_bar(s); if mode(s) == CONTENT || mode(s) < SMALL { refill(mut s) } }
+        27 => nav_arrows(mut s, arg == 1)
+        29 => box_start(mut s, args)
+        30 => box_move(mut s, args)
+        31 => { if s.box_on { s.box_on = false; s.box_keep = []; winda.ui.show(el(s, "Box"), false) } }
+        32 => { s.dirty = 5; drop_mark(mut s, 0) }
+        _ => {}
+    }
+}
+
+/// `GridLength` is 16 bytes, so it travels by address: a double and the unit, 1 for pixels.
+priv fn grid_width(col: u64, w: f64) needs { std.Unsafe, Os } {
+    let c = winda.sys.Api.calloc(1, 16)
+    std.ffi.MutPtr.from_raw<f64>(c).write(w)
+    winda.sys.w32(c + 8, 1)
+    winda.ui.set(col, winda.api.COLUMN_DEFINITION, winda.api.COLUMN_DEFINITION_PUT_WIDTH, c)
+    winda.sys.Api.free(c)
+}
+
+/// Whether two pointers are the same object.
+priv fn same(a: u64, b: u64) -> bool needs { std.Unsafe, Os } {
+    let x = winda.sys.cast(a, "00000000-0000-0000-c000-000000000046") ?? 0
+    let y = winda.sys.cast(b, "00000000-0000-0000-c000-000000000046") ?? 1
+    winda.sys.release(x)
+    if y > 1 { winda.sys.release(y) }
+    x == y
+}
+
+// Tabs
+
+priv fn add_tab(mut s: State, move place: str) needs { std.Unsafe, Os } {
+    let raw = winda.ui.load("<TabViewItem><TabViewItem.IconSource><ImageIconSource/></TabViewItem.IconSource></TabViewItem>") ?? 0
+    if raw == 0 { return }
+    s.tabs.push(Tab { place: place.clone(), back: [], fwd: [], el: raw })
+    s.cur = s.tabs.len() - 1
+    let v = winda.ui.get(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_GET_TAB_ITEMS)
+    winda.ui.append(v, raw)
+    winda.ui.set(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_PUT_SELECTED_INDEX, s.cur)
+    let _ = show_place(mut s, place)
+}
+
+priv fn close_tab(mut s: State, i: u64) needs { std.Unsafe, Os } {
+    if s.tabs.len() == 1 { let _ = winda.sys.call(s.win, winda.api.WINDOW_CLOSE) ?? (); return }
+    let v = winda.ui.get(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_GET_TAB_ITEMS)
+    let _ = try s.tabs.remove(i)
+    winda.ui.remove(v, i)
+    if s.cur > i || s.cur >= s.tabs.len() { s.cur -= 1 }
+    winda.ui.set(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_PUT_SELECTED_INDEX, s.cur)
+    let p = s.tabs[s.cur].place.clone()
+    let _ = show_place(mut s, p)
+}
+
+/// Puts `s.tabs` in the order the user dragged the tabs into.
+priv fn tab_order(mut s: State) needs { std.Unsafe, Os } {
+    let v = winda.ui.get(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_GET_TAB_ITEMS)
+    let order: Vec<u64> = []
+    for i in 0..winda.ui.count(v) {
+        let x = winda.ui.at(v, i)
+        for k in 0..s.tabs.len() { if same(x, s.tabs[k].el) { order.push(k) } }
+        winda.sys.release(x)
+    }
+    winda.sys.release(v)
+    // In the middle of a drag the tab is in neither place.
+    if order.len() != s.tabs.len() { return }
+    let old = std.mem.take(mut s.tabs)
+    s.tabs = [Tab { place: old[k].place.clone(), back: old[k].back.clone(), fwd: old[k].fwd.clone(), el: old[k].el } for k in order]
+    let cur = s.cur
+    for i in 0..order.len() { if order[i] == cur { s.cur = i } }
+}
+
+/// A tab dropped outside the strip becomes a window of its own at that place.
+priv fn tab_out(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let x = winda.ui.get(args, winda.api.TAB_VIEW_TAB_DROPPED_OUTSIDE_EVENT_ARGS, winda.api.TAB_VIEW_TAB_DROPPED_OUTSIDE_EVENT_ARGS_GET_TAB)
+    for i in 0..s.tabs.len() { if same(x, s.tabs[i].el) { tear(mut s, i); break } }
+    winda.sys.release(x)
+}
+
+/// Opens a tab that another window handed over.
+pub fn tab_given(mut s: State, move place: str) needs { std.Unsafe, Os } { add_tab(mut s, place) }
+
+priv fn tear(mut s: State, i: u64) needs { std.Unsafe, Os } {
+    let c = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Api.cursor_pos(c)
+    if winda.shell.give_tab(s.tabs[i].place, s.hwnd, winda.sys.r64(c)) {
+        winda.sys.Api.free(c)
+        // The last tab takes its window with it.
+        close_tab(mut s, i)
+        return
+    }
+    let x = std.ffi.MutPtr.from_raw<i32>(c)
+    let y = std.ffi.MutPtr.from_raw<i32>(c + 4)
+    // The pointer ends up on the tab of the new window.
+    x.write((x.read().to_f64() - 90.0 * s.scale).to_i32())
+    y.write((y.read().to_f64() - 20.0 * s.scale).to_i32())
+    let at = winda.sys.r64(c)
+    winda.sys.Api.free(c)
+    if s.tabs.len() == 1 { move_to(s, at); return }
+    let place = s.tabs[i].place.clone()
+    close_tab(mut s, i)
+    open_window(place, " $at")
+}
+
+priv fn move_to(s: State, at: u64) needs { std.Unsafe, Os } {
+    let w = winda.ui.get(s.win, winda.api.WINDOW2, winda.api.WINDOW2_GET_APP_WINDOW)
+    if w != 0 { let _ = winda.sys.Com.c2(winda.sys.slot(w, winda.api.APP_WINDOW_MOVE), w, at) }
+    winda.sys.release(w)
+}
+
+priv fn tab_changed(mut s: State) needs { std.Unsafe, Os } {
+    tab_order(mut s)
+    let i = winda.ui.get(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_GET_SELECTED_INDEX) & 0xFFFFFFFF
+    if i >= s.tabs.len() || i == s.cur { return }
+    s.cur = i
+    let p = s.tabs[i].place.clone()
+    let _ = show_place(mut s, p)
+}
+
+// Navigation
+
+/// Opens a folder in the current tab and records it in the history.
+/// Opens a folder on the next tick. The shell handles window messages while it reads a folder, and WinUI crashes when that happens inside one of its own events.
+priv fn go(mut s: State, move place: str) { s.next = place }
+
+priv fn go_now(mut s: State, move place: str) needs { std.Unsafe, Os } {
+    let old = s.tabs[s.cur].place.clone()
+    let had = s.folder != 0
+    if show_place(mut s, place) && had && old != s.tabs[s.cur].place {
+        s.tabs[s.cur].back.push(old)
+        s.tabs[s.cur].fwd.clear()
+        history(s)
+    }
+}
+
+priv fn has_parent(folder: u64) -> bool needs { std.Unsafe, Os } {
+    if winda.shell.parent(folder) is .Some(p) { winda.sys.release(p); true } else { false }
+}
+
+priv fn history(s: State) needs { std.Unsafe, Os } {
+    winda.ui.able(el(s, "Back"), s.tabs[s.cur].back.len() > 0)
+    winda.ui.able(el(s, "Forward"), s.tabs[s.cur].fwd.len() > 0)
+}
+
+/// Loads a folder into the window. Returns false, and changes nothing, when it cannot be opened.
+/// The path up to its last backslash, or "".
+priv fn above(path: str) -> str {
+    let at = path.len()
+    while at > 0 && path.byte(at - 1) != 92 { at -= 1 }
+    if at == 0 { "" } else { path[0..at - 1].clone() }
+}
+
+test "the folder above a path" {
+    assert above("C:\\Users\\Admin") == "C:\\Users"
+    assert above("Admin") == ""
+}
+
+/// The user's folders that File Explorer opens under a short name from the sidebar and the home page.
+const SHORT: [str; 5] = ["shell:Personal", "shell:My Pictures", "shell:My Music", "shell:My Video", "shell:Downloads"]
+
+/// The short form of a path in one of those folders, such as `shell:My Pictures\\Trip`. Other paths stay as they are.
+priv fn short(mut s: State, path: str) -> str needs { std.Unsafe, Os } {
+    if s.short_paths.len() == 0 {
+        for n in SHORT {
+            let f = winda.shell.open(n) ?? 0
+            s.short_paths.push(if f == 0 { "?" } else { std.text.lower(winda.shell.path(f)) })
+            winda.sys.release(f)
+        }
+    }
+    let low = std.text.lower(path)
+    for i in 0..s.short_paths.len() {
+        let p = s.short_paths[i]
+        if low == p { return SHORT[i].clone() }
+        if low.starts_with("$p\\") { return "${SHORT[i]}${path[p.len()..path.len()]}" }
+    }
+    path.clone()
+}
+
+priv fn is_short(place: str) -> bool {
+    for n in SHORT { if place == n || place.starts_with("$n\\") { return true } }
+    false
+}
+
+test "short places" {
+    assert is_short("shell:Downloads")
+    assert is_short("shell:My Pictures\\Trip")
+    assert !is_short("shell:Desktop")
+    assert !is_short("C:\\Users")
+}
+
+/// Opens a place. Windows gives the user's folder and the ones in it places of their own; File Explorer shows a path inside C:\\Users instead.
+priv fn open_place(place: str) -> u64 needs { std.Unsafe, Os } {
+    let folder = winda.shell.open(place) ?? 0
+    if folder == 0 || is_short(place) { return folder }
+    let path = winda.shell.path(folder)
+    let own = winda.shell.open("shell:Profile") ?? 0
+    let home = if own == 0 { "?" } else { winda.shell.path(own) }
+    winda.sys.release(own)
+    let low = std.text.lower(path)
+    let base = std.text.lower(home)
+    // The desktop folder keeps its own place.
+    if low != base && !low.starts_with("$base\\") || low == "$base\\desktop" || low.starts_with("$base\\desktop\\") { return folder }
+    let at = winda.shell.open(above(home)) ?? 0
+    for part in path[above(home).len() + 1..path.len()].clone().split("\\") {
+        if at == 0 { return folder }
+        let next = winda.shell.open_in(at, part) ?? 0
+        winda.sys.release(at)
+        at = next
+    }
+    if at == 0 { return folder }
+    winda.sys.release(folder)
+    at
+}
+
+priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
+    let folder = open_place(place)
+    let found: Option<Vec<winda.shell.Entry>> = if folder == 0 { .None } else { (try winda.shell.list(folder)).ok() }
+    let .Some(items) = found else {
+        winda.sys.release(folder)
+        winda.ui.text(el(s, "Status"), t(s, "Windows can't open this location: $place", "Nie można otworzyć tej lokalizacji: $place"))
+        return false
+    }
+    winda.sys.release(s.folder)
+    s.folder = folder
+    s.query = ""
+    s.focus = true
+    drop_search(mut s)
+    // The root of everything has the path of the desktop folder, which shows less.
+    let to = if is_short(place) { place.clone() } else if has_parent(folder) { winda.shell.full_name(folder) } else { ROOT.clone() }
+    change_look(mut s, to)
+    s.tabs[s.cur].place = to
+    take_items(mut s, move items)
+    order(mut s)
+    let name = winda.shell.display_name(folder)
+    let tab = s.tabs[s.cur].el
+    let h = winda.ui.load("<TextBlock FontSize=\"12\" Margin=\"0,-1,0,1\" TextTrimming=\"CharacterEllipsis\" Text=\"${winda.ui.esc(name)}\"/>") ?? 0
+    winda.ui.set(tab, winda.api.TAB_VIEW_ITEM, winda.api.TAB_VIEW_ITEM_PUT_HEADER, h)
+    winda.sys.release(h)
+    // The tab does not notice a new picture in the source it already has.
+    let src = winda.ui.load("<ImageIconSource/>") ?? 0
+    winda.ui.set(src, winda.api.IMAGE_ICON_SOURCE, winda.api.IMAGE_ICON_SOURCE_PUT_IMAGE_SOURCE, icon(mut s, folder, 16.0))
+    let base = winda.sys.cast(src, "39e6b320-a2af-5ee3-b7e9-4ba4aa80541a") ?? 0
+    winda.ui.set(tab, winda.api.TAB_VIEW_ITEM, winda.api.TAB_VIEW_ITEM_PUT_ICON_SOURCE, base)
+    winda.sys.release(base)
+    winda.sys.release(src)
+    winda.ui.set_s(s.win, winda.api.WINDOW, winda.api.WINDOW_PUT_TITLE, t(s, "$name - File Explorer", "$name — Eksplorator plików"))
+    winda.ui.set_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_PUT_TEXT, "")
+    winda.ui.set_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_PUT_PLACEHOLDER_TEXT, t(s, "Search $name", "Przeszukaj: $name"))
+    crumbs(mut s)
+    header(s)
+    layout(mut s)
+    fill_list(mut s, true)
+    history(s)
+    winda.ui.able(el(s, "Up"), has_parent(s.folder))
+    mark_nav(s)
+    watch(mut s)
+    true
+}
+
+/// Keeps the look of the folder that is open and takes the one of `to`.
+/// Starts a folder in the view that File Explorer saved for it.
+priv fn saved_look(mut s: State, to: str) needs { std.Unsafe, Os } {
+    let .Some(v) = winda.shell.saved_view(s.folder) else { return }
+    let m = match v.mode { 2 => TILES, 3 => if v.icon >= 176 { EXTRA_LARGE } else if v.icon >= 72 { LARGE } else if v.icon >= 32 { MEDIUM } else { SMALL }, 4 => LIST, 5 => CONTENT, _ => DETAILS }
+    if !s.modes.contains(to) { s.modes.insert(to.clone(), m) }
+    let l = first_look((to == s.downloads || to == "shell:Downloads"), to == BIN, in_zip(to))
+    if v.sort != 0 { l.sort = v.sort; l.desc = v.desc }
+    l.group = v.group
+    l.group_desc = v.group_desc
+    if v.cols.len() > 0 && v.cols[0].0 == winda.shell.COL_NAME { l.cols = [Col { id: c.0, w: c.1.to_f64() } for c in v.cols]; while l.cols.len() > 7 { let _ = l.cols.pop() ?? break } }
+    s.looks.insert(to.clone(), l)
+}
+
+priv fn change_look(mut s: State, to: str) needs { std.Unsafe, Os } {
+    if s.look_of == to { return }
+    if s.downloads == "" {
+        let d = winda.shell.open("shell:Downloads") ?? 0
+        s.downloads = if d == 0 { "?" } else { winda.shell.full_name(d) }
+        winda.sys.release(d)
+    }
+    if s.look_of != "" { s.looks.insert(s.look_of.clone(), Look { sort: s.sort, desc: s.desc, group: s.group, group_desc: s.group_desc, cols: std.mem.take(mut s.cols) }) }
+    if !s.looks.contains(to) && !to.starts_with(HOME) && to != ROOT { saved_look(mut s, to) }
+    let l = s.looks.remove(to) ?? first_look((to == s.downloads || to == "shell:Downloads"), to == BIN, in_zip(to))
+    s.look_of = to.clone()
+    s.sort = l.sort
+    s.desc = l.desc
+    s.group = l.group
+    s.group_desc = l.group_desc
+    s.cols = l.cols.clone()
+    s.closed = []
+}
+
+priv fn take_items(mut s: State, move items: Vec<winda.shell.Entry>) needs { std.Unsafe, Os } {
+    for e in s.items { winda.sys.release(e.item) }
+    s.items = []
+    s.thumbs = []
+    for e in items {
+        if e.hidden && (!s.hidden || e.name == "desktop.ini") { winda.sys.release(e.item); continue }
+        let x = winda.shell.Entry { item: e.item, name: e.name.clone(), folder: e.folder, hidden: e.hidden }
+        // The desktop lists the Control Panel twice, and File Explorer hides this one.
+        if winda.shell.full_name(e.item) == "::{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}" { winda.sys.release(e.item); continue }
+        winda.shell.fill(mut x)
+        s.items.push(x)
+    }
+}
+
+priv fn order(mut s: State) needs { std.Unsafe, Os } {
+    // The home page and the network keep the shell's order.
+    if s.tabs[s.cur].place.starts_with(HOME) {
+        // Pinned folders keep their order, the other folders follow by name, then the files.
+        let pinned: Vec<winda.shell.Entry> = []
+        let other: Vec<winda.shell.Entry> = []
+        let files: Vec<winda.shell.Entry> = []
+        let all = std.mem.take(mut s.items)
+        while (try all.pop()).ok() is .Some(e) {
+            if !e.folder { files.push(e) } else if winda.shell.pinned(e.item) { e.size = 1; pinned.push(e) } else { other.push(e) }
+        }
+        pinned.reverse()
+        files.reverse()
+        other.sort_by { a, b =>
+            let c = winda.shell.compare(a.name, b.name)
+            let d = if c != 0 { c } else { winda.shell.compare(winda.shell.path(a.item), winda.shell.path(b.item)) }
+            if d < 0 { Ordering.Less } else if d > 0 { Ordering.Greater } else { Ordering.Equal }
+        }
+        for v in [pinned, other, files] { for e in v { s.items.push(winda.shell.Entry { item: e.item, name: e.name.clone(), folder: e.folder, hidden: e.hidden, size: e.size, date: e.date, type_name: e.type_name.clone() }) } }
+        return
+    }
+    if s.tabs[s.cur].place == ROOT && s.sort == winda.shell.COL_NAME && s.group == 0 {
+        // The desktop has an order of its own: the places of the system, the shared shortcuts, then the user's.
+        let back = s.desc
+        s.items.sort_by { a, b =>
+            let d = winda.shell.shell_order(a.item, b.item)
+            if d == 0 { Ordering.Equal } else if (d < 0) != back { Ordering.Less } else { Ordering.Greater }
+        }
+        return
+    }
+    if s.tabs[s.cur].place.starts_with("::{") && s.tabs[s.cur].place != LIBRARIES && !s.tabs[s.cur].place.starts_with(COMPUTER) { return }
+    if s.tabs[s.cur].place == COMPUTER && s.sort == winda.shell.COL_NAME && !s.desc { return }
+    let by = s.sort
+    let desc = s.desc
+    let known = by == winda.shell.COL_NAME || by == winda.shell.COL_SIZE || by == winda.shell.COL_DATE || by == winda.shell.COL_TYPE
+    if !known { for i in 0..s.items.len() { let x = if by == winda.shell.COL_CREATED || by == winda.shell.COL_DELETED { "${winda.shell.moment(s.items[i].item, by)}" } else { winda.shell.shown(s.items[i].item, by) }; s.items[i].extra = x } }
+    let now = winda.shell.local(0)
+    let ranks: Map<u64, winda.group.Group> = Map.new()
+    if s.group != 0 { for e in s.items { ranks.insert(e.item, group_of(s, e, now)) } }
+    let grouped = s.group != 0
+    let down_first = s.group_desc
+    s.items.sort_by { a, b =>
+        if grouped {
+            let x = ranks.get(a.item) ?? winda.group.Group { rank: 0, name: "" }
+            let y = ranks.get(b.item) ?? winda.group.Group { rank: 0, name: "" }
+            let c = if x.rank != y.rank { cmp(x.rank, y.rank) } else { winda.shell.compare(x.name, y.name) }
+            if c != 0 { return if (c < 0) != down_first { Ordering.Less } else { Ordering.Greater } }
+        }
+        if a.folder != b.folder { return if a.folder != desc { Ordering.Less } else { Ordering.Greater } }
+        let c: i32 = if by == winda.shell.COL_SIZE { cmp(a.size, b.size) } else if by == winda.shell.COL_DATE { cmp(a.date, b.date) } else if by == winda.shell.COL_TYPE { winda.shell.compare(a.type_name, b.type_name) } else if known { 0 } else { winda.shell.compare(a.extra, b.extra) }
+        // Items that are equal in the sorted column stay in name order, whichever way it goes.
+        let d = if c != 0 { c } else { winda.shell.compare(a.name, b.name) }
+        let back = desc && (c != 0 || by == winda.shell.COL_NAME)
+        if d == 0 { Ordering.Equal } else if (d < 0) != back { Ordering.Less } else { Ordering.Greater }
+    }
+}
+
+priv fn cmp(a: u64, b: u64) -> i32 { if a < b { -1 } else if a > b { 1 } else { 0 } }
+
+priv fn sort_by(mut s: State, col: u32) needs { std.Unsafe, Os } {
+    if s.sort == col { s.desc = !s.desc } else { s.sort = col; s.desc = col == winda.shell.COL_DATE || col == winda.shell.COL_SIZE }
+    order(mut s)
+    header(s)
+    fill_list(mut s, false)
+}
+
+// The file list
+
+/// Shows `s.items`. Rows that stay are filled again in place, so the scroll position holds.
+priv fn fill_list(mut s: State, from_top: bool) needs { std.Unsafe, Os } {
+    if mode(s) == HOME_PAGE { winda.ui.show(el(s, "Empty"), false); fill_home(mut s); return }
+    winda.ui.set(view_el(s), winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, 0xFFFFFFFF)
+    if mode(s) <= MEDIUM && s.rough != uneven(s) { layout(mut s) }
+    group_rows(mut s)
+    if s.group_els.len() > 0 {
+        winda.ui.set(s.tiles, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_PUT_ITEMS_SOURCE, 0)
+        for g in s.group_els { winda.sys.release(g) }
+        s.group_els = []
+    }
+    if s.groups.len() > 0 && mode(s) != DETAILS { group_tiles(mut s); s.redraw = true; winda.ui.show(el(s, "Empty"), false); status(s); return }
+    let v = winda.ui.items(view_el(s))
+    if from_top { winda.ui.clear(v) }
+    cut_names(mut s)
+    let need = if s.rows.len() > 0 { s.rows.len() } else { s.items.len() }
+    let have = winda.ui.count(v)
+    while have > need { have -= 1; winda.ui.remove(v, have) }
+    refill(mut s)
+    while have < need {
+        let b = winda.ui.box_index(have)
+        winda.ui.append(v, b)
+        winda.sys.release(b)
+        have += 1
+    }
+    winda.sys.release(v)
+    // The panel for uneven rows raises no events for its tiles, so the next ticks fill them once they exist.
+    if uneven(s) { s.await_tiles = 50 }
+    let e = el(s, "Empty")
+    winda.ui.show(e, s.items.len() == 0)
+    if s.items.len() == 0 { winda.ui.text(e, if s.query == "" { t(s, "This folder is empty.", "Ten folder jest pusty.") } else { t(s, "No items match your search.", "Żadne elementy nie pasują do kryteriów wyszukiwania.") }) }
+    status(s)
+}
+
+/// Fills both lists of the Home page.
+priv fn fill_home(mut s: State) needs { std.Unsafe, Os } {
+    let q = winda.ui.items(s.quick)
+    let f = winda.ui.items(s.home_files)
+    winda.ui.clear(q)
+    winda.ui.clear(f)
+    let shown: u64 = 0
+    for i in 0..s.items.len() {
+        let e = s.items[i].folder
+        if !e && (s.pivot == 2 || (s.pivot == 1 && !winda.shell.pinned(s.items[i].item)) || !kind_fits(s.items[i].name, s.filter)) { continue }
+        let b = winda.ui.box_index(i)
+        winda.ui.append(if e { q } else { f }, b)
+        if !e { shown += 1 }
+        winda.sys.release(b)
+    }
+    winda.sys.release(q)
+    winda.sys.release(f)
+    winda.ui.show(s.quick, s.fold & 1 == 0)
+    winda.ui.show(el(s, "HomeBody"), s.fold & 2 == 0)
+    for i in 0..2 { winda.ui.set_s(content(el(s, "Fold$i")), winda.api.FONT_ICON, winda.api.FONT_ICON_PUT_GLYPH, if s.fold & (1 << i) == 0 { "\u{E70D}" } else { "\u{E76C}" }) }
+    for i in 0..3 {
+        let on = i == s.pivot
+        paint(el(s, "Pill$i"), if on { if s.dark { "#4CC2FF" } else { "#0067C0" } } else if s.dark { "#2D2D2D" } else { "#F6F6F6" }, if on != s.dark { "#FFFFFF" } else if on { "#000000" } else { "#1B1B1B" })
+    }
+    winda.ui.show(el(s, "HomeHeads"), shown > 0)
+    winda.ui.show(el(s, "HomeEmpty"), shown == 0)
+    if shown == 0 {
+        let a = winda.ui.load(winda.view.art(match s.pivot { 0 => "Home.EmptyStateNoRecent", 1 => "Home.EmptyStateNoFavorites", _ => "Home.EmptyStateNoShared" }, s.dark)) ?? 0
+        let ue = winda.sys.cast(a, winda.api.UI_ELEMENT) ?? 0
+        winda.ui.set(el(s, "HomeArt"), winda.api.BORDER, winda.api.BORDER_PUT_CHILD, ue)
+        winda.sys.release(ue)
+        winda.sys.release(a)
+        winda.ui.text(el(s, "HomeEmptyTitle"), match s.pivot { 0 => t(s, "No recent files", "Brak ostatnich plików"), 1 => t(s, "Your favorites will show here", "Tutaj będą wyświetlane Twoje ulubione."), _ => t(s, "No shared files yet", "Nie ma jeszcze udostępnionych plików") })
+        winda.ui.text(el(s, "HomeEmptyText"), match s.pivot { 0 => t(s, "After you've opened some files, we'll show the most recent ones here.", "Po otwarciu plików najnowsze z nich będą wyświetlane tutaj."), 1 => t(s, "Select a file, then choose Add to Favorites to get to it here.", "Wybierz plik, a następnie wybierz opcję Dodaj do ulubionych, aby uzyskać do niego dostęp."), _ => t(s, "When a file is shared with your account, you can get to it quickly here.", "Gdy plik zostanie udostępniony za pomocą Twojego konta, będziesz mieć możliwość szybkiego dostępu do niego w tym miejscu.") })
+    }
+    status(s)
+}
+
+priv fn content(b: u64) -> u64 needs { std.Unsafe, Os } { winda.ui.get(b, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT) }
+
+/// Sets the fill and text colours of a button.
+priv fn paint(b: u64, back: str, text: str) needs { std.Unsafe, Os } {
+    for p in [(back.clone(), winda.api.CONTROL_PUT_BACKGROUND), (text.clone(), winda.api.CONTROL_PUT_FOREGROUND)] {
+        let c = winda.ui.load("<SolidColorBrush Color=\"${p.0}\"/>") ?? 0
+        let br = winda.sys.cast(c, "2de3cb83-1329-5679-88f8-c822bc5442cb") ?? 0
+        winda.ui.set(b, winda.api.CONTROL, p.1, br)
+        winda.sys.release(br)
+        winda.sys.release(c)
+    }
+}
+
+/// Whether a file passes the Filter menu: all, Word, Excel, PowerPoint, pictures, videos, PDF.
+pub fn kind_fits(name: str, filter: u64) -> bool {
+    let ends: Vec<str> = match filter {
+        0 => return true
+        1 => [".docx", ".doc", ".docm", ".dotx", ".rtf"]
+        2 => [".xlsx", ".xls", ".xlsm", ".xlsb", ".csv"]
+        3 => [".pptx", ".ppt", ".pptm", ".ppsx"]
+        4 => [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".svg", ".ico"]
+        5 => [".mp4", ".mov", ".mkv", ".avi", ".wmv", ".webm", ".m4v", ".mpg", ".mpeg"]
+        _ => [".pdf"]
+    }
+    let low = std.text.lower(name)
+    for e in ends { if low.ends_with(e) { return true } }
+    false
+}
+
+test "the filter goes by extension" {
+    assert kind_fits("a.MP4", 5)
+    assert !kind_fits("a.mp4", 6)
+    assert kind_fits("a", 0)
+}
+
+/// The entries of the Filter menu.
+priv fn filter_body(s: State) -> (str, Vec<u64>) {
+    let names: Vec<str> = [t(s, "All file types", "Wszystkie typy plików"), "Word", "Excel", "PowerPoint", t(s, "Images", "Obrazy"), t(s, "Videos", "Klipy wideo"), "PDF"]
+    let x = ""
+    for i in 0..names.len() { x.push(radio(names[i], "filter", s.filter == i)) }
+    (x, [FILTER_BY + i for i in 0..7])
+}
+
+priv fn open_filter(s: State) needs { std.Unsafe, Os } {
+    let b = filter_body(s)
+    menu(s, "<MenuFlyout Placement=\"BottomEdgeAlignedLeft\">$DROP${b.0}</MenuFlyout>", b.1, EV_ACT, el(s, "Filter"))
+}
+
+/// Fills every row that exists on screen again.
+priv fn refill(mut s: State) needs { std.Unsafe, Os } { place_rows(mut s); for v in views(s) { refill_one(mut s, v) } }
+
+priv fn refill_one(mut s: State, view: u64) needs { std.Unsafe, Os } {
+    let panel = winda.ui.get(view, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
+    if panel == 0 { return }
+    let kids = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    if s.tall.len() > 0 && view == s.tiles {
+        winda.ui.set_f(panel, winda.api.VARIABLE_SIZED_WRAP_GRID, winda.api.VARIABLE_SIZED_WRAP_GRID_PUT_ITEM_WIDTH, s.tile_w)
+        winda.ui.set(panel, winda.api.VARIABLE_SIZED_WRAP_GRID, winda.api.VARIABLE_SIZED_WRAP_GRID_PUT_MAXIMUM_ROWS_OR_COLUMNS, s.across)
+    }
+    let map = winda.sys.cast(view, winda.api.ITEM_CONTAINER_MAPPING) ?? 0
+    for i in 0..winda.ui.count(kids) {
+        let c = winda.ui.at(kids, i)
+        let d = winda.sys.cast(c, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
+        let b = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_ITEM_FROM_CONTAINER, d) ?? 0
+        let n = item_at(s, winda.ui.unbox_index(b) ?? 0xFFFFFFFF)
+        if n < s.items.len() { fill_row(mut s, c, n) } else if n >= HEAD && n - HEAD < s.groups.len() { fill_head(mut s, c, n - HEAD) }
+        winda.sys.release(b)
+        winda.sys.release(d)
+        winda.sys.release(c)
+    }
+    winda.sys.release(map)
+    winda.sys.release(kids)
+    winda.sys.release(panel)
+}
+
+priv fn row(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let a = winda.api.CONTAINER_CONTENT_CHANGING_EVENT_ARGS
+    if winda.ui.get(args, a, winda.api.CONTAINER_CONTENT_CHANGING_EVENT_ARGS_GET_IN_RECYCLE_QUEUE) & 0xFF != 0 { return }
+    let b = winda.ui.get(args, a, winda.api.CONTAINER_CONTENT_CHANGING_EVENT_ARGS_GET_ITEM)
+    let n = winda.ui.unbox_index(b) ?? 0xFFFFFFFF
+    winda.sys.release(b)
+    let c = winda.ui.get(args, a, winda.api.CONTAINER_CONTENT_CHANGING_EVENT_ARGS_GET_ITEM_CONTAINER)
+    let i = item_at(s, n)
+    if i < s.items.len() { fill_row(mut s, c, i) } else if i >= HEAD && i - HEAD < s.groups.len() { fill_head(mut s, c, i - HEAD) }
+    winda.sys.release(c)
+}
+
+/// A group header takes the place of a row: an arrow and the name of the group.
+priv fn fill_head(mut s: State, container: u64, g: u64) needs { std.Unsafe, Os } {
+    let r = winda.ui.get(container, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
+    let first = item_at(s, 0) == HEAD + g
+    for i in 0..5 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
+    for i in 6..9 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
+    let h = winda.ui.child(r, 5)
+    winda.ui.show(h, true)
+    let arrow = winda.ui.child(h, 0)
+    let name = winda.ui.child(h, 1)
+    winda.ui.set_s(arrow, winda.api.FONT_ICON, winda.api.FONT_ICON_PUT_GLYPH, if s.closed.contains(s.groups[g]) { "\u{E76C}" } else { "\u{E70D}" })
+    winda.ui.text(name, s.groups[g])
+    height(container, if first { 28.0 } else { 32.0 })
+    height(r, if first { 28.0 } else { 32.0 })
+    winda.sys.release(name)
+    winda.sys.release(arrow)
+    winda.sys.release(h)
+    winda.sys.release(r)
+}
+
+priv fn height(obj: u64, h: f64) needs { std.Unsafe, Os } { winda.ui.set_f(obj, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, h) }
+
+/// Shows the groups in an icon view. The data context of a header is its number.
+priv fn group_tiles(mut s: State) needs { std.Unsafe, Os } {
+    let own = winda.ui.items(s.tiles)
+    winda.ui.clear(own)
+    winda.sys.release(own)
+    let holder = winda.ui.load("<ItemsControl/>") ?? 0
+    let groups = winda.ui.items(holder)
+    let row: u64 = 0
+    for name in s.groups {
+        let shut = s.closed.contains(name)
+        let g = winda.ui.load(winda.view.group(name, shut, s.dark)) ?? 0
+        let head = winda.ui.box_index(HEAD + s.group_els.len())
+        winda.ui.set(g, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_DATA_CONTEXT, head)
+        winda.sys.release(head)
+        let v = winda.ui.items(g)
+        while !shut && row < s.rows.len() && group_of(s, s.items[s.rows[row]], winda.shell.local(0)).name == name {
+            let b = winda.ui.box_index(row)
+            winda.ui.append(v, b)
+            winda.sys.release(b)
+            row += 1
+        }
+        winda.sys.release(v)
+        winda.ui.append(groups, g)
+        s.group_els.push(g)
+    }
+    let source = winda.ui.load("<CollectionViewSource IsSourceGrouped=\"True\" ItemsPath=\"Items\"/>") ?? 0
+    winda.ui.set(source, winda.api.COLLECTION_VIEW_SOURCE, winda.api.COLLECTION_VIEW_SOURCE_PUT_SOURCE, groups)
+    let view = winda.ui.get(source, winda.api.COLLECTION_VIEW_SOURCE, winda.api.COLLECTION_VIEW_SOURCE_GET_VIEW)
+    winda.ui.set(s.tiles, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_PUT_ITEMS_SOURCE, view)
+    winda.ui.set(s.tiles, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, 0xFFFFFFFF)
+    winda.sys.release(view)
+    winda.sys.release(source)
+    winda.sys.release(groups)
+    winda.sys.release(holder)
+}
+
+/// The group whose header is under the pointer.
+priv fn head_hit(s: State, args: u64) -> Option<u64> needs { std.Unsafe, Os } {
+    let n = hit(s, args) ?? 0
+    if n >= HEAD && n - HEAD < s.groups.len() { .Some(n - HEAD) } else { .None }
+}
+
+/// A click on a group's arrow folds it. A click on its name selects the group.
+priv fn head_tap(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let .Some(g) = head_hit(s, args) else { return }
+    let files = winda.sys.cast(el(s, "Files"), winda.api.UI_ELEMENT) ?? 0
+    let a = winda.sys.cast(args, winda.api.TAPPED_ROUTED_EVENT_ARGS) ?? 0
+    let at = pair(winda.sys.get1(a, winda.api.TAPPED_ROUTED_EVENT_ARGS_GET_POSITION, files) ?? 0)
+    winda.sys.release(a)
+    winda.sys.release(files)
+    if at.0 < 21.0 { toggle_group(mut s, g); return }
+    select_group(mut s, g)
+}
+
+priv fn select_group(mut s: State, g: u64) needs { std.Unsafe, Os } {
+    let now = winda.shell.local(0)
+    let picks: Vec<u64> = [i for i in 0..s.items.len() if !s.closed.contains(s.groups[g]) && group_of(s, s.items[i], now).name == s.groups[g]]
+    select(mut s, picks)
+    selection_changed(mut s)
+}
+
+/// Splits the sorted items into groups and works out the rows of the list.
+priv fn group_rows(mut s: State) needs { std.Unsafe, Os } {
+    s.rows = []
+    s.groups = []
+    if s.group == 0 || mode(s) == HOME_PAGE || mode(s) == DRIVES { return }
+    let heads = mode(s) == DETAILS
+    let last = ""
+    for i in 0..s.items.len() {
+        let g = group_of(s, s.items[i], winda.shell.local(0))
+        if s.groups.len() == 0 || g.name != last {
+            if heads { s.rows.push(HEAD + s.groups.len()) }
+            s.groups.push(g.name.clone())
+            last = g.name.clone()
+        }
+        if !s.closed.contains(last) { s.rows.push(i) }
+    }
+}
+
+priv fn group_of(s: State, e: winda.shell.Entry, now: u64) -> winda.group.Group needs { std.Unsafe, Os } {
+    match s.group {
+        10 => winda.group.by_name(e.name, s.pl)
+        12 => winda.group.by_size(e.size, e.folder, s.pl)
+        14 => winda.group.by_date(if e.date == 0 { 0 } else { winda.shell.local(e.date) }, now, s.pl)
+        4 => winda.group.Group { rank: 0, name: e.type_name.clone() }
+        _ => { let x = winda.shell.shown(e.item, s.group); if x == "" { winda.group.unknown(s.pl) } else { winda.group.Group { rank: 0, name: x } } }
+    }
+}
+
+priv fn toggle_group(mut s: State, g: u64) needs { std.Unsafe, Os } {
+    if g >= s.groups.len() { return }
+    let name = s.groups[g].clone()
+    if s.closed.contains(name) { s.closed = [x.clone() for x in s.closed if x != name] } else { s.closed.push(name) }
+    fill_list(mut s, false)
+}
+
+priv fn group_by(mut s: State, col: u32) needs { std.Unsafe, Os } {
+    s.group = col
+    s.closed = []
+    // Dates and sizes start with the largest.
+    s.group_desc = col == winda.shell.COL_DATE || col == winda.shell.COL_SIZE || col == winda.shell.COL_CREATED
+    if col != 0 { s.sort = col; s.desc = s.group_desc }
+    order(mut s)
+    header(s)
+    fill_list(mut s, true)
+}
+
+priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } {
+    let r = winda.ui.get(container, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
+    if r == 0 { return }
+    let item = s.items[n].item
+    let img = winda.ui.child(r, 0)
+    let name = winda.ui.child(r, 1)
+    winda.ui.text(name, shown_name(s, n))
+    winda.ui.set_f(img, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_PUT_OPACITY, if s.items[n].hidden { 0.5 } else { 1.0 })
+    if mode(s) == HOME_PAGE {
+        let folder = s.items[n].folder
+        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, icon(mut s, item, if folder { 48.0 } else { 24.0 }))
+        let a = winda.ui.child(r, 2)
+        let b = winda.ui.child(r, 3)
+        if folder {
+            winda.ui.text(a, if winda.shell.is_library(winda.shell.path(item)) { t(s, "Stored locally", "Przechowywane lokalnie") } else { winda.shell.location(item) })
+            winda.ui.show(b, s.items[n].size == 1)
+        } else {
+            winda.ui.text(a, winda.shell.shown(item, winda.shell.COL_ACCESSED))
+            winda.ui.text(b, winda.shell.location(item))
+            s.thumbs.push(n)
+        }
+        winda.sys.release(a)
+        winda.sys.release(b)
+    } else if mode(s) == DRIVES {
+        winda.ui.width(r, 254.0)
+        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, icon(mut s, item, 48.0))
+        let space = winda.shell.drive_space(item)
+        let a = winda.ui.child(r, 2)
+        let bar = winda.ui.child(r, 3)
+        winda.ui.show(bar, space.1 > 0)
+        // A device without a known size has only its name.
+        margins(name, 57.0, if space.1 > 0 { 5.0 } else { 12.0 }, 0.0)
+        if space.1 > 0 {
+            let free = bytes(space.0, s.pl)
+            let all = bytes(space.1, s.pl)
+            winda.ui.text(a, t(s, "$free free of $all", "$free wolnych z $all"))
+            // The bar is red when less than a tenth is free.
+            let low = (space.1 - space.0) / (space.1 / 100) > 90
+            for i in 0..2 {
+                let p = winda.ui.child(bar, i)
+                winda.ui.show(p, (i == 1) == low)
+                winda.ui.width(p, 188.0 * (1.0 - space.0.to_f64() / space.1.to_f64()))
+                winda.sys.release(p)
+            }
+        } else { winda.ui.text(a, "") }
+        winda.sys.release(bar)
+        winda.sys.release(a)
+    } else if mode(s) == DETAILS {
+        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, icon(mut s, item, 16.0))
+        for i in 0..5 { let c = winda.ui.child(r, i); winda.ui.show(c, true); winda.sys.release(c) }
+        let h = winda.ui.child(r, 5)
+        winda.ui.show(h, false)
+        winda.sys.release(h)
+        for i in 6..9 { let c = winda.ui.child(r, i); winda.ui.show(c, i - 2 < s.cols.len()); winda.sys.release(c) }
+        let tall = if s.compact { 21.0 } else { 32.0 }
+        height(container, tall)
+        height(r, tall)
+        // The row ends where the columns end, so the highlight does too.
+        winda.ui.set(container, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HORIZONTAL_ALIGNMENT, 0)
+        // The first column starts 14 pixels into the header, and the icon takes 24.
+        winda.ui.width(name, s.cols[0].w - 38.0)
+        for i in 1..s.cols.len() {
+            // The group header stands between the fourth cell and the others.
+            let c = winda.ui.child(r, if i < 4 { i + 1 } else { i + 2 })
+            let id = s.cols[i].id
+            winda.ui.text(c, if id == winda.shell.COL_SIZE && s.items[n].folder { "" } else { winda.shell.shown(item, id) })
+            // File Explorer draws digits half a pixel narrower than WinUI.
+            let digits = id == winda.shell.COL_DATE || id == winda.shell.COL_SIZE || id == winda.shell.COL_DELETED || id == winda.shell.COL_PACKED
+            winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_CHARACTER_SPACING, if digits { 0xFFFFFFE6 } else { 0 })
+            let right = id == winda.shell.COL_SIZE || id == winda.shell.COL_PACKED
+            winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_TEXT_ALIGNMENT, if right { 2 } else { 1 })
+            pad(c, if right { 0.0 } else { 6.0 }, 8.0)
+            winda.ui.width(c, s.cols[i].w)
+            winda.sys.release(c)
+        }
+        winda.ui.width(r, total(s) - 18.0)
+    } else {
+        let px = tile_px(mode(s))
+        let m = mode(s)
+        let wide = tile_width(s, m)
+        // The largest icons stay at the left of their column.
+        let own = if m == 0 { std.num.min(wide, px + 16.0) } else { wide }
+        winda.ui.width(r, own)
+        if m == 0 { margins(container, 0.0, 0.0, wide - own) }
+        // Even rows have room for two lines.
+        if m <= MEDIUM && s.group == 0 && s.tall.len() == 0 { height(container, px + 36.0) }
+        if s.tall.len() > 0 {
+            winda.ui.text(name, s.lines[n])
+            height(container, px + 6.0 + 15.0 * s.lines[n].split("\n").len().to_f64())
+            winda.ui.set(container, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_VERTICAL_ALIGNMENT, 0)
+            let c = winda.sys.cast(container, winda.api.UI_ELEMENT) ?? 0
+            let _ = winda.sys.Com.c3(winda.sys.slot(s.grids, winda.api.VARIABLE_SIZED_WRAP_GRID_STATICS_SET_ROW_SPAN), s.grids, c, s.tall[n / s.across])
+            winda.sys.release(c)
+            let d = winda.sys.cast(container, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
+            let h = winda.sys.hstring(shown_name(s, n))
+            let _ = winda.sys.Com.c3(winda.sys.slot(s.names, winda.api.AUTOMATION_PROPERTIES_STATICS_SET_NAME), s.names, d, h)
+            let _ = winda.sys.Api.hstring_free(h)
+            winda.sys.release(d)
+        }
+        let exe = std.text.lower(s.items[n].name).ends_with(".exe")
+        let size = if s.items[n].folder { "" } else { bytes(s.items[n].size, s.pl) }
+        if m == TILES {
+            let a = winda.ui.child(r, 2)
+            let b = winda.ui.child(r, 3)
+            // Programs show what they are and their version. A folder has only its name, a little lower.
+            let about = if exe { winda.shell.shown(item, winda.shell.COL_ABOUT) } else { "" }
+            let bare = s.items[n].folder && s.look_of != LIBRARIES
+            winda.ui.text(a, if bare { "" } else if about != "" { about.clone() } else { s.items[n].type_name.clone() })
+            winda.ui.text(b, if about != "" { winda.shell.shown(item, winda.shell.COL_VERSION) } else { size.clone() })
+            margins(name, 57.0, if bare { 10.0 } else if s.look_of == LIBRARIES { 11.0 } else { 3.0 }, 4.0)
+            margins(a, 57.0, if s.look_of == LIBRARIES { 27.0 } else { 19.0 }, 4.0)
+            winda.sys.release(a)
+            winda.sys.release(b)
+        }
+        if m == CONTENT {
+            let low = std.text.lower(s.items[n].name)
+            let dims = if s.items[n].folder { "" } else { winda.shell.shown(item, winda.shell.COL_DIMENSIONS) }
+            // Text files show no type, and pictures show it in the middle, over their dimensions.
+            let plain = s.items[n].folder || dims != "" || low.ends_with(".txt") || low.ends_with(".csv")
+            fact(r, 5, title(s, winda.shell.COL_TYPE), if dims == "" { "" } else { s.items[n].type_name.clone() })
+            fact(r, 6, t(s, "Dimensions", "Wymiary"), dims)
+            fact(r, 2, title(s, winda.shell.COL_TYPE), if plain { "" } else { s.items[n].type_name.clone() })
+            fact(r, 3, title(s, winda.shell.COL_SIZE), size)
+            fact(r, 4, title(s, winda.shell.COL_DATE), if dims != "" { "" } else { winda.shell.shown(item, winda.shell.COL_DATE) })
+        }
+        winda.ui.set_f(img, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, px)
+        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, icon(mut s, item, px))
+        if px > 16.0 { s.thumbs.push(n) }
+    }
+    winda.sys.release(name)
+    winda.sys.release(img)
+    winda.sys.release(r)
+}
+
+/// Fills a label and its value, or hides both when there is no value.
+priv fn fact(row: u64, i: u64, label: str, value: str) needs { std.Unsafe, Os } {
+    let p = winda.ui.child(row, i)
+    let a = winda.ui.child(p, 0)
+    let b = winda.ui.child(p, 1)
+    winda.ui.text(a, "$label:")
+    winda.ui.text(b, value)
+    winda.ui.show(p, value != "")
+    winda.sys.release(b)
+    winda.sys.release(a)
+    winda.sys.release(p)
+}
+
+/// How wide an item is. Columns of icons share out the space that is left in a row, unless they are grouped.
+/// Whether the rows of the icon view are as tall as their longest name. That panel makes every tile at once, so big folders use even rows.
+priv fn uneven(s: State) -> bool { mode(s) <= MEDIUM && s.group == 0 && s.items.len() <= 600 }
+
+/// Cuts a name into the lines File Explorer shows: at a space, or else after any letter. The fourth line keeps the rest.
+priv fn cut_name(name: str, room: u64, letters: Map<str, u64>) -> str {
+    let out = ""
+    let start: u64 = 0
+    for _ in 0..3 {
+        let i = start
+        let used: u64 = 0
+        let space: u64 = 0
+        while i < name.len() {
+            let j = i + 1
+            while j < name.len() && !name.is_char_boundary(j) { j += 1 }
+            used += letters.lookup(name[i..j].clone()) ?? 7
+            if used > room && i > start { break }
+            if name.byte(i) == 32 { space = i }
+            i = j
+        }
+        if i >= name.len() { break }
+        let end = if space > start { space } else { i }
+        out.push(name[start..end])
+        out.push("\n")
+        start = if space > start { space + 1 } else { i }
+    }
+    out.push(name[start..name.len()])
+    out
+}
+
+test "names are cut at spaces and letters" {
+    let w: Map<str, u64> = Map.new()
+    for c in ["a", "b", " ", "-"] { w.insert(c.clone(), 10) }
+    assert cut_name("aab", 30, w) == "aab"
+    assert cut_name("aa-bb", 30, w) == "aa-\nbb"
+    assert cut_name("aa bb", 40, w) == "aa\nbb"
+    assert cut_name("aaaaaaaaaaaa", 20, w) == "aa\naa\naa\naaaaaa"
+}
+
+/// Measures the letters of all names as GDI draws them, then cuts the names.
+priv fn cut_names(mut s: State) needs { std.Unsafe, Os } {
+    s.lines = []
+    if !uneven(s) { return }
+    let dc = winda.sys.Api.dc_get(0)
+    let face = winda.sys.wide("Segoe UI")
+    let font = winda.sys.Api.font_new(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face)
+    winda.sys.Api.free(face)
+    let old = winda.sys.Api.dc_use(dc, font)
+    let cell = winda.sys.Api.calloc(1, 8)
+    // The text has 61 pixels under a 48 pixel icon.
+    let room = tile_px(mode(s)).to_u64() + (if mode(s) == MEDIUM { 13 } else { 1 })
+    for n in 0..s.items.len() {
+        let name = shown_name(s, n)
+        let i: u64 = 0
+        while i < name.len() {
+            let j = i + 1
+            while j < name.len() && !name.is_char_boundary(j) { j += 1 }
+            let c = name[i..j].clone()
+            if !s.letters.contains(c) {
+                let w = winda.sys.wide(c)
+                let _ = winda.sys.Api.text_size(dc, w, winda.sys.Api.wide_len(w), cell)
+                winda.sys.Api.free(w)
+                s.letters.insert(c, winda.sys.r32(cell).to_u64())
+            }
+            i = j
+        }
+        s.lines.push(cut_name(name, room, s.letters))
+    }
+    winda.sys.Api.free(cell)
+    let _ = winda.sys.Api.dc_use(dc, old)
+    let _ = winda.sys.Api.gdi_free(font)
+    let _ = winda.sys.Api.dc_free(0, dc)
+}
+
+/// Works out the columns and row heights of an icon view for the width there is.
+priv fn place_rows(mut s: State) needs { std.Unsafe, Os } {
+    s.tall = []
+    if !uneven(s) || s.lines.len() != s.items.len() || s.items.len() == 0 { return }
+    let fe = winda.api.FRAMEWORK_ELEMENT
+    let room = std.num.max(winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 14.0, 200.0)
+    let view = winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
+    let px = tile_px(mode(s))
+    let w = if px > 90.0 { px + 16.0 } else { px + 28.0 }
+    for left in [room, room - 17.0] {
+        // A scroll bar takes 17.
+        s.across = std.num.max((left / w).to_u64(), 1)
+        s.tile_w = (left / s.across.to_f64()).to_u64().to_f64()
+        s.tall = []
+        let sum: u64 = 0
+        let at: u64 = 0
+        while at < s.items.len() {
+            let most: u64 = 1
+            for i in at..std.num.min(at + s.across, s.items.len()) { most = std.num.max(most, s.lines[i].split("\n").len()) }
+            let h = px.to_u64() + 6 + 15 * most
+            s.tall.push(h)
+            sum += h
+            at += s.across
+        }
+        if sum.to_f64() <= view { break }
+    }
+}
+
+priv fn tile_width(s: State, m: u64) -> f64 needs { std.Unsafe, Os } {
+    let fe = winda.api.FRAMEWORK_ELEMENT
+    let room = std.num.max(winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 14.0, 200.0)
+    if m == LIST { return s.list_w }
+    if m == TILES { return 254.0 }
+    if m == CONTENT { return room }
+    if m == SMALL { return 309.0 }
+    if s.tall.len() > 0 { return s.tile_w }
+    let px = tile_px(m)
+    let w = if px > 90.0 { px + 16.0 } else { px + 28.0 }
+    if s.group != 0 { return w }
+    let cols = (room / w).to_u64()
+    if cols == 0 { return w }
+    let rows = (s.items.len() + cols - 1) / cols
+    let tall = rows.to_f64() * (px + 21.0) > winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
+    // A scroll bar takes 17.
+    let left = if tall { room - 17.0 } else { room }
+    let n = std.num.max((left / w).to_u64(), 1)
+    (left / n.to_f64()).to_u64().to_f64()
+}
+
+priv fn margins(obj: u64, left: f64, top: f64, right: f64) needs { std.Unsafe, Os } {
+    let c = winda.sys.Api.calloc(4, 8)
+    std.ffi.MutPtr.from_raw<f64>(c).write(left)
+    std.ffi.MutPtr.from_raw<f64>(c + 8).write(top)
+    std.ffi.MutPtr.from_raw<f64>(c + 16).write(right)
+    winda.ui.set(obj, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_MARGIN, c)
+    winda.sys.Api.free(c)
+}
+
+priv fn total(s: State) -> f64 {
+    let w: f64 = 0.0
+    for c in s.cols { w += c.w }
+    w
+}
+
+priv fn pad(obj: u64, left: f64, right: f64) needs { std.Unsafe, Os } {
+    let c = winda.sys.Api.calloc(4, 8)
+    std.ffi.MutPtr.from_raw<f64>(c).write(left)
+    std.ffi.MutPtr.from_raw<f64>(c + 16).write(right)
+    winda.ui.set(obj, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_PADDING, c)
+    winda.sys.Api.free(c)
+}
+
+/// The item's icon as an image source. Items with the same icon share one.
+priv fn icon(mut s: State, item: u64, size: f64) -> u64 needs { std.Unsafe, Os } {
+    let px = (size * s.scale).to_u64()
+    let k = (px << 32) | winda.shell.icon_index(item).to_u64()
+    if s.icons.lookup(k) is .Some(v) { return v }
+    let v = match winda.shell.picture(item, px.to_u32(), true) { .Some(p) => winda.ui.image_source(p), .None => 0 }
+    s.icons.insert(k, v)
+    v
+}
+
+/// Shows File Explorer's yellow warning in Network while the firewall hides other computers.
+priv fn net_bar(s: State) needs { std.Unsafe, Os } {
+    let off = if s.look_of == NETWORK && !s.net_closed { winda.shell.network_hidden() } else { (false, false) }
+    winda.ui.show(el(s, "NetBar"), off.0)
+    margins(el(s, "Content"), 0.0, if off.0 { 28.0 } else { 0.0 }, 0.0)
+    // The Polish text has the same typing error as in Windows.
+    if off.0 { winda.ui.text(el(s, "NetLabel"), if off.1 { t(s, "Network discovery and file sharing are turned off. Network computers and devices are not visible. Click to change...", "Fukcje odnajdowania sieci i udostępniania plików są wyłączone. Komputery i urządzenia sieciowe nie są widoczne. Kliknij, aby zmienić...") } else { t(s, "Network discovery is turned off. Network computers and devices are not visible. Click to change...", "Odnajdowanie sieci jest wyłączone. Komputery i urządzenia sieciowe nie są widoczne. Kliknij, aby zmienić...") }) }
+}
+
+priv fn layout(mut s: State) needs { std.Unsafe, Os } {
+    let m = mode(s)
+    let d = m == DETAILS
+    let home = m == HOME_PAGE
+    net_bar(s)
+    winda.ui.show(s.list, d)
+    winda.ui.show(el(s, "Header"), d)
+    winda.ui.show(el(s, "Home"), home)
+    winda.ui.show(el(s, "Switch"), !home)
+    winda.ui.enable(el(s, "New"), (winda.shell.path(s.folder) != "" || s.look_of == LIBRARIES) && !in_zip(s.tabs[s.cur].place))
+    winda.ui.enable(el(s, "Sort"), !home)
+    let label = winda.ui.load(winda.view.view_label(m, s.pl, s.dark)) ?? 0
+    winda.ui.set(el(s, "View"), winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_PUT_CONTENT, label)
+    winda.sys.release(label)
+    winda.ui.show(s.tiles, !d && !home)
+    if !d && !home {
+        let top = if m == DRIVES { winda.ui.load("<Grid Height=\"26\" Margin=\"0,-5,0,4\"><FontIcon Glyph=\"&#xE70D;\" FontSize=\"11\" HorizontalAlignment=\"Left\" Margin=\"-8,8,0,-6\" Foreground=\"#6D6D6D\"/><TextBlock Text=\"${t(s, "Devices and drives", "Urządzenia i dyski")}\" FontFamily=\"Segoe UI\" FontSize=\"15\" Margin=\"7,8,0,-6\" Foreground=\"${if s.dark { "#FFFFFF" } else { "#003399" }}\"/></Grid>") ?? 0 } else { 0 }
+        winda.ui.set(s.tiles, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_PUT_HEADER, top)
+        winda.sys.release(top)
+        s.rough = uneven(s)
+        let ic = winda.api.ITEMS_CONTROL
+        let tpl = winda.ui.load(winda.view.tile(m, s.dark)) ?? 0
+        winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEM_TEMPLATE, tpl)
+        winda.sys.release(tpl)
+        let flow = winda.ui.load("<ItemsPanelTemplate>${if m == CONTENT { "<ItemsStackPanel Margin=\"0,2,0,0\"/>" } else if uneven(s) { "<VariableSizedWrapGrid Orientation=\"Horizontal\" ItemHeight=\"1\" ItemWidth=\"76\" Margin=\"${match m { 0 => "-1", 1 => "-4", _ => "-2" }},0,0,0\"/>" } else if m == LIST { "<ItemsWrapGrid Orientation=\"Vertical\"/>" } else { "<ItemsWrapGrid Orientation=\"Horizontal\" GroupPadding=\"0,0,0,2\" Margin=\"${match m { 0 => "-1", 1 => "-4", 2 => "-2", _ => "0" }},0,0,0\"/>" }}</ItemsPanelTemplate>") ?? 0
+        winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEMS_PANEL, flow)
+        winda.sys.release(flow)
+        // All columns of the list are as wide as the longest name.
+        let long: u64 = 0
+        for e in s.items { long = std.num.max(long, utf16_len(e.name)) }
+        s.list_w = std.num.min(long.to_f64() * 6.6 + 64.0, 428.0)
+    }
+    let on_brush = if s.dark { "#4D4D4D" } else { "#E6F3FF" }
+    for p in [("ToDetails", d), ("ToLarge", mode(s) == LARGE)] {
+        let b = winda.ui.load("<SolidColorBrush Color=\"${if p.1 { on_brush } else { "Transparent" }}\"/>") ?? 0
+        winda.ui.set(el(s, p.0), winda.api.CONTROL, winda.api.CONTROL_PUT_BACKGROUND, winda.sys.cast(b, "2de3cb83-1329-5679-88f8-c822bc5442cb") ?? 0)
+        winda.sys.release(b)
+    }
+}
+
+priv fn set_mode(mut s: State, m: u64) needs { std.Unsafe, Os } {
+    let old = winda.ui.items(view_el(s))
+    winda.ui.clear(old)
+    s.modes.insert(s.tabs[s.cur].place.clone(), m)
+    layout(mut s)
+    fill_list(mut s, true)
+}
+
+priv fn title(s: State, id: u32) -> str {
+    match id {
+        10 => t(s, "Name", "Nazwa")
+        12 => t(s, "Size", "Rozmiar")
+        4 => if s.look_of == BIN { t(s, "Item type", "Typ elementu") } else { t(s, "Type", "Typ") }
+        5002 => t(s, "Password protected", "Chronione hasłem")
+        5004 => t(s, "Ratio", "Stopień")
+        5006 => t(s, "Compressed size", "Rozmiar po skompresowaniu")
+        4002 => t(s, "Original Location", "Lokalizacja oryginalna")
+        4003 => t(s, "Date deleted", "Data usunięcia")
+        16 => t(s, "Date accessed", "Data dostępu")
+        2013 => t(s, "Dimensions", "Wymiary")
+        15 => t(s, "Date created", "Data utworzenia")
+        1004 => t(s, "Authors", "Autorzy")
+        1005 => t(s, "Tags", "Tagi")
+        1002 => t(s, "Title", "Tytuł")
+        _ => t(s, "Date modified", "Data modyfikacji")
+    }
+}
+
+priv fn header(s: State) needs { std.Unsafe, Os } {
+    let h = winda.ui.get(el(s, "Header"), winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.clear(h)
+    for i in 0..s.cols.len() {
+        let c = s.cols[i]
+        let arrow = if c.id != s.sort { "" } else if s.desc { "&#xE70D;" } else { "&#xE70E;" }
+        let left: u64 = if i == 0 { 17 } else { 6 }
+        let g = winda.ui.load("""
+            <Grid Width="${c.w}" Height="25"><Button Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="$left,0,4,1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Left"><TextBlock FontFamily="Segoe UI" FontSize="12" TextTrimming="CharacterEllipsis" Text="${title(s, c.id)}" Foreground="{ThemeResource Head}"/></Button>
+            <FontIcon Glyph="$arrow" FontSize="8" Margin="11,-1,0,0" VerticalAlignment="Top" HorizontalAlignment="Center" IsHitTestVisible="False" Foreground="{ThemeResource Dim}"/><Border Width="1" HorizontalAlignment="Right" Background="#E5E5E5"/><Thumb Width="8" HorizontalAlignment="Right" Opacity="0"/></Grid>
+            """.replace("{ThemeResource Head}", if s.dark { "#DEDEDE" } else { "#4C607A" }).replace("{ThemeResource Dim}", "#6D6D6D").replace("#E5E5E5", if s.dark { "#636363" } else { "#E5E5E5" })) ?? 0
+        let b = winda.ui.child(g, 0)
+        on_click(s, b, EV_SORT, c.id.to_u64())
+        let th = winda.ui.child(g, 3)
+        on(s, th, winda.api.THUMB, winda.api.THUMB_ADD_DRAG_DELTA, EV_COL_DRAG, i)
+        let e = winda.sys.cast(g, winda.api.UI_ELEMENT) ?? 0
+        winda.ui.append(h, e)
+        winda.sys.release(e)
+        winda.sys.release(th)
+        winda.sys.release(b)
+        winda.sys.release(g)
+    }
+    winda.sys.release(h)
+    widths(s)
+}
+
+/// Moves the column titles with the list when it scrolls sideways.
+priv fn follow(mut s: State) needs { std.Unsafe, Os } {
+    if s.list_view == 0 { s.list_view = winda.ui.inner(s.list) }
+    if s.list_view == 0 { return }
+    let x = winda.ui.get_f(s.list_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_HORIZONTAL_OFFSET)
+    if x == s.list_x { return }
+    s.list_x = x
+    winda.ui.set_f(el(s, "Heads"), winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_SCROLL_TO_HORIZONTAL_OFFSET, x)
+}
+
+priv fn widths(s: State) needs { std.Unsafe, Os } {
+    // An empty list scrolls sideways too when the columns do not fit.
+    let foot = winda.ui.load("<Border Height=\"0\" HorizontalAlignment=\"Left\" Width=\"${total(s) - 5.0}\"/>") ?? 0
+    winda.ui.set(s.list, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_PUT_FOOTER, foot)
+    winda.sys.release(foot)
+    let h = el(s, "Header")
+    for i in 0..s.cols.len() {
+        let g = winda.ui.child(h, i)
+        winda.ui.width(g, s.cols[i].w)
+        winda.sys.release(g)
+    }
+    winda.sys.release(h)
+}
+
+// Selection
+
+/// Positions of the selected items, in list order.
+priv fn selected(s: State) -> Vec<u64> needs { std.Unsafe, Os } {
+    let out: Vec<u64> = []
+    for l in views(s) {
+        let v = winda.ui.get(l, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_GET_SELECTED_ITEMS)
+        for i in 0..winda.ui.count(v) {
+            let b = winda.ui.at(v, i)
+            if winda.ui.unbox_index(b) is .Some(p) { let n = item_at(s, p); if n < s.items.len() { out.push(n) } }
+            winda.sys.release(b)
+        }
+        winda.sys.release(v)
+    }
+    out.sort()
+    out
+}
+
+priv fn selected_items(s: State) -> Vec<u64> needs { std.Unsafe, Os } { [s.items[i].item for i in selected(s)] }
+
+priv fn select(mut s: State, picks: Vec<u64>) needs { std.Unsafe, Os } {
+    let v = view_el(s)
+    for l in views(s) { winda.ui.set(l, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, 0xFFFFFFFF) }
+    if mode(s) == HOME_PAGE { return }
+    if picks.len() == 0 { return }
+    let items = winda.ui.items(v)
+    let sel = winda.ui.get(v, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_GET_SELECTED_ITEMS)
+    for i in picks {
+        let at = row_of(s, i)
+        if at >= HEAD { continue }
+        let b = winda.ui.at(items, at)
+        winda.ui.append(sel, b)
+        if i == picks[0] { winda.ui.set(v, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_SCROLL_INTO_VIEW, b) }
+        winda.sys.release(b)
+    }
+    winda.sys.release(sel)
+    winda.sys.release(items)
+    // Scrolling makes rows whose events are dropped while this one runs; the next tick fills them.
+    s.redraw = true
+}
+
+/// Gives the keyboard to the first selected row, or to the first one. A WinUI list does not take it itself.
+priv fn focus_list(s: State) -> bool needs { std.Unsafe, Os } {
+    if s.items.len() == 0 { return true }
+    let sel = selected(s)
+    let at = row_of(s, if sel.len() > 0 { sel[0] } else { 0 })
+    let map = winda.sys.cast(view_el(s), winda.api.ITEM_CONTAINER_MAPPING) ?? 0
+    let c = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_CONTAINER_FROM_INDEX, at) ?? 0
+    let done = c != 0 && winda.ui.focus(c)
+    winda.sys.release(c)
+    winda.sys.release(map)
+    done
+}
+
+priv fn selection_changed(mut s: State) needs { std.Unsafe, Os } {
+    status(s)
+    if s.pane != 0 { fill_pane(mut s) }
+}
+
+/// The buttons of the toolbar that can move into its menu: name, room it takes, action, icon.
+struct BarButton { name: str, w: f64, act: u64, icon: str }
+
+/// The ZIP that "Extract all" is about: the one that is open or the one selected, or "".
+priv fn zip_of(s: State) -> str needs { std.Unsafe, Os } {
+    let place = s.tabs[s.cur].place
+    if in_zip(place) {
+        let at = std.text.lower(place).find(".zip") ?? 0
+        return place[0..at + 4].clone()
+    }
+    let sel = selected(s)
+    if sel.len() == 1 && std.text.lower(s.items[sel[0]].name).ends_with(".zip") { winda.shell.path(s.items[sel[0]].item) } else { "" }
+}
+
+priv fn extract(mut s: State) needs { std.Unsafe, Os } {
+    let zip = zip_of(s)
+    if zip == "" { return }
+    let item = winda.shell.open(zip) ?? 0
+    if item == 0 { return }
+    let _ = winda.shell.run([item], "extract", s.hwnd) ?? ()
+    winda.sys.release(item)
+}
+
+/// The buttons this folder and selection ask for, and how many of them fit.
+priv fn bar(s: State) -> (Vec<BarButton>, u64) needs { std.Unsafe, Os } {
+    let all: Vec<BarButton> = [
+        BarButton { name: "Cut", w: 54.0, act: CUT, icon: "windows.cut" }, BarButton { name: "Copy", w: 48.0, act: COPY, icon: "windows.copy" }, BarButton { name: "Paste", w: 48.0, act: PASTE, icon: "windows.paste" },
+        BarButton { name: "Rename", w: 48.0, act: RENAME, icon: "windows.rename" }, BarButton { name: "Share", w: 48.0, act: SHARE, icon: "Windows.ModernShare" }, BarButton { name: "Delete", w: 46.0, act: DELETE, icon: "windows.recycle" },
+        BarButton { name: "Sort", w: 103.0, act: SORT, icon: "SortBy" }, BarButton { name: "View", w: 114.0, act: VIEW, icon: "windows.iconsize.details" },
+    ]
+    if mode(s) == HOME_PAGE { all.push(BarButton { name: "Filter", w: 90.0, act: FILTER, icon: "SearchFilter" }) }
+    if zip_of(s) != "" { all.push(BarButton { name: "Extract", w: 175.0, act: EXTRACT, icon: "windows.compressedfile.extract" }) }
+    let sel = selected(s)
+    if sel.len() == 1 && !s.items[sel[0]].folder && kind_fits(s.items[sel[0]].name, 4) {
+        all.push(BarButton { name: "Wallpaper", w: 134.0, act: WALLPAPER, icon: "windows.setdesktopwallpaper" })
+        all.push(BarButton { name: "TurnLeft", w: 130.0, act: TURN_LEFT, icon: "windows.rotate270" })
+    }
+    // "New", a line and "..." always stay, and "Preview" keeps its place at the right.
+    let room = winda.ui.get_f(s.root, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH)
+    if room <= 0.0 { return (all, all.len()) }
+    let used: f64 = 256.0
+    let n: u64 = 0
+    while n < all.len() && used + all[n].w <= room { used += all[n].w; n += 1 }
+    (all, n)
+}
+
+/// Hides the buttons that do not fit. They are in the menu under "..." instead.
+priv fn fit_bar(s: State) needs { std.Unsafe, Os } {
+    let b = bar(s)
+    for name in ["Cut", "Copy", "Paste", "Rename", "Share", "Delete", "Sort", "View", "Filter", "Extract", "Wallpaper", "TurnLeft"] {
+        let on = false
+        for i in 0..b.1 { on = on || b.0[i].name == name }
+        winda.ui.show(el(s, name), on)
+    }
+    winda.ui.show(el(s, "Line2"), b.1 >= 6)
+    winda.ui.show(el(s, "Line3"), b.1 >= 8)
+}
+
+/// Folders cannot be shared.
+priv fn can_share(s: State) -> bool needs { std.Unsafe, Os } {
+    let sel = selected(s)
+    for i in sel { if s.items[i].folder { return false } }
+    sel.len() > 0
+}
+
+priv fn status(s: State) needs { std.Unsafe, Os } {
+    let sel = selected(s)
+    let some = sel.len() > 0
+    for b in ["Cut", "Copy", "Delete"] { winda.ui.enable(el(s, b), some) }
+    winda.ui.enable(el(s, "Share"), can_share(s))
+    winda.ui.enable(el(s, "Rename"), sel.len() == 1)
+    winda.ui.enable(el(s, "Paste"), can_paste(s))
+    fit_bar(s)
+    let n = s.items.len()
+    let text = t(s, "$n ${if n == 1 { "item" } else { "items" }}", "Elementy: $n")
+    if some {
+        let k = sel.len()
+        text.push(t(s, "    $k ${if k == 1 { "item" } else { "items" }} selected", if k == 1 { "     1 zaznaczony element" } else { "     Zaznaczonych elementów: $k" }))
+        let size: u64 = 0
+        let files = true
+        for i in sel { size += s.items[i].size; files = files && !s.items[i].folder }
+        if files { text.push("${if s.pl { "." } else { " " }} ${bytes(size, s.pl)}") }
+    }
+    winda.ui.text(el(s, "Status"), text)
+}
+
+/// The Polish plural form for a number.
+pub fn plural(n: u64, one: str, few: str, many: str) -> str {
+    let r = n % 10
+    if n == 1 { one.clone() } else if r >= 2 && r <= 4 && (n % 100 < 12 || n % 100 > 14) { few.clone() } else { many.clone() }
+}
+
+test "Polish plurals" {
+    assert plural(1, "a", "b", "c") == "a"
+    assert plural(22, "a", "b", "c") == "b"
+    assert plural(12, "a", "b", "c") == "c"
+}
+
+/// CF_HDROP on the clipboard, and a folder that is on a disk.
+priv fn can_paste(s: State) -> bool needs { std.Unsafe, Os } {
+    winda.sys.Api.clipboard_has(15) != 0 && winda.shell.path(s.folder) != ""
+}
+
+/// A size with three digits, as in the status bar: 293 KB, 1.25 MB.
+pub fn bytes(n: u64, pl: bool) -> str {
+    if n < 1024 { return if pl { "$n B" } else { "$n bytes" } }
+    let units: Vec<str> = ["KB", "MB", "GB", "TB", "PB"]
+    let u: u64 = 0
+    let div: u64 = 1024
+    while n / div >= 1000 && u < 4 { div *= 1024; u += 1 }
+    let whole = n / div
+    let frac = (n % div) / (div / 1024) * 1000 / 1024
+    let dot = if pl { "," } else { "." }
+    let digits = if whole >= 100 { "" } else if whole >= 10 { "$dot${frac / 100}" } else { "$dot${frac / 100}${frac / 10 % 10}" }
+    "$whole$digits ${units[u]}"
+}
+
+test "sizes keep three digits" {
+    assert bytes(500, true) == "500 B"
+    assert bytes(300000, true) == "292 KB"
+    assert bytes(1536, false) == "1.50 KB"
+    assert bytes(10_485_760, true) == "10,0 MB"
+}
+
+// Address bar
+
+priv fn crumbs(mut s: State) needs { std.Unsafe, Os } {
+    let names: Vec<str> = [winda.shell.display_name(s.folder)]
+    let places: Vec<str> = [s.tabs[s.cur].place.clone()]
+    let at = winda.shell.parent(s.folder)
+    while at is .Some(p) {
+        // The desktop is the root of everything and has no crumb of its own.
+        let up = winda.shell.parent(p)
+        if up is .Some(_) { names.push(winda.shell.display_name(p)); let full = winda.shell.full_name(p); places.push(if is_short(s.tabs[s.cur].place) { short(mut s, full) } else { full }) }
+        winda.sys.release(p)
+        at = up
+    }
+    names.reverse()
+    places.reverse()
+    let panel = el(s, "Crumbs")
+    let v = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.clear(v)
+    let in_pc = places[0].starts_with(COMPUTER)
+    let first = if in_pc { "<FontIcon Glyph=\"&#xE7F4;\" FontSize=\"15\"/>" } else if places[0].starts_with(HOME) { winda.view.icon("addressbar.home", s.dark) } else if places[0].starts_with(NETWORK) { winda.view.icon("addressbar.network", s.dark) } else { "<FontIcon Glyph=\"&#xE7F4;\" FontSize=\"15\"/>" }
+    crumb(s, v, first, EV_CRUMB, 0, "32")
+    crumb(s, v, "<FontIcon Glyph=\"&#xE76C;\" FontSize=\"10\"/>", EV_CRUMB_MENU, 0, "28")
+    crumb(s, v, "<FontIcon Glyph=\"&#xE712;\" FontSize=\"12\"/>", EV_CRUMB_MENU, HEAD, "30")
+    for i in 0..names.len() {
+        crumb(s, v, "<TextBlock Text=\"${winda.ui.esc(names[i])}\"/>", EV_CRUMB, i, "")
+        // No arrow follows a folder without folders inside.
+        if i + 1 < names.len() || winda.shell.path(s.folder) == "" && s.look_of != BIN && !s.look_of.starts_with(NETWORK) || s.items.any({ e => e.folder }) { crumb(s, v, "<FontIcon Glyph=\"&#xE76C;\" FontSize=\"10\" Margin=\"8,0,0,0\"/>", EV_CRUMB_MENU, i, "32") }
+    }
+    winda.sys.release(v)
+    winda.sys.release(panel)
+    s.crumbs = places
+    fit_crumbs(s)
+}
+
+priv fn crumb(s: State, panel: u64, inner: str, ev: u64, arg: u64, wide: str) needs { std.Unsafe, Os } {
+    let size = if wide == "" { "Padding=\"9,0,0,0\"" } else { "Width=\"$wide\" Padding=\"0\"" }
+    let named = if ev == EV_CRUMB_MENU && arg == HEAD { "AutomationProperties.Name=\"${t(s, "More", "Więcej")}\"" } else { "" }
+    let b = winda.ui.load("<Button $named Background=\"Transparent\" BorderThickness=\"0\" Height=\"24\" FontSize=\"14\" $size>$inner</Button>") ?? 0
+    on_click(s, b, ev, arg)
+    let e = winda.sys.cast(b, winda.api.UI_ELEMENT) ?? 0
+    winda.ui.append(panel, e)
+    winda.sys.release(e)
+    winda.sys.release(b)
+}
+
+/// Hides crumbs from the left until the rest fits, and shows "..." in their place.
+priv fn fit_crumbs(s: State) needs { std.Unsafe, Os } {
+    let fe = winda.api.FRAMEWORK_ELEMENT
+    let panel = el(s, "Crumbs")
+    let v = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    let n = winda.ui.count(v)
+    let kids: Vec<u64> = [winda.ui.at(v, i) for i in 0..n]
+    for i in 0..n { winda.ui.show(kids[i], i != 2) }
+    winda.ui.call(s.root, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+    let room = winda.ui.get_f(el(s, "Address"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 33.0
+    let sizes: Vec<f64> = [winda.ui.get_f(k, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) for k in kids]
+    let sum: f64 = 0.0
+    for i in 0..n { if i != 2 { sum += sizes[i] } }
+    if room > 0.0 && sum > room {
+        winda.ui.show(kids[2], true)
+        sum += 30.0
+        let i: u64 = 3
+        while sum > room && i + 2 < n {
+            winda.ui.show(kids[i], false)
+            winda.ui.show(kids[i + 1], false)
+            sum -= sizes[i] + sizes[i + 1]
+            i += 2
+        }
+    }
+    for k in kids { winda.sys.release(k) }
+    winda.sys.release(v)
+    winda.sys.release(panel)
+}
+
+/// The arrow after a crumb lists the folders inside it.
+priv fn crumb_menu(mut s: State, i: u64) needs { std.Unsafe, Os } {
+    if i == HEAD { hidden_crumbs(s); return }
+    let folder = winda.shell.open(s.crumbs[i]) ?? 0
+    if folder == 0 { return }
+    let found = (try winda.shell.list(folder)).ok() ?? []
+    winda.sys.release(folder)
+    s.subfolders = []
+    let names: Vec<str> = []
+    for e in found {
+        if e.folder && !e.hidden { names.push(e.name.clone()); s.subfolders.push(winda.shell.full_name(e.item)) }
+        winda.sys.release(e.item)
+    }
+    if names.len() == 0 { return }
+    let xaml = "<MenuFlyout Placement=\"BottomEdgeAlignedLeft\">"
+    for n in names { xaml.push("<MenuFlyoutItem Padding=\"11,4,11,5\" Text=\"${winda.ui.esc(n)}\"/>") }
+    xaml.push("</MenuFlyout>")
+    let v = winda.ui.get(el(s, "Crumbs"), winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    let target = winda.ui.at(v, 4 + i * 2)
+    menu(s, xaml, [k for k in 0..names.len()], EV_SUBFOLDER, target)
+    winda.sys.release(target)
+    winda.sys.release(v)
+}
+
+priv fn edit_address(mut s: State) needs { std.Unsafe, Os } {
+    let b = el(s, "AddressBox")
+    let path = winda.shell.path(s.folder)
+    winda.ui.set_s(b, winda.api.TEXT_BOX, winda.api.TEXT_BOX_PUT_TEXT, if path == "" { winda.shell.display_name(s.folder) } else { path })
+    winda.ui.show(el(s, "Crumbs"), false)
+    winda.ui.show(b, true)
+    let _ = winda.ui.focus(b)
+    winda.ui.call(b, winda.api.TEXT_BOX, winda.api.TEXT_BOX_SELECT_ALL)
+}
+
+priv fn pressed(args: u64) -> u64 needs { std.Unsafe, Os } {
+    winda.ui.get(args, winda.api.KEY_ROUTED_EVENT_ARGS, winda.api.KEY_ROUTED_EVENT_ARGS_GET_KEY) & 0xFFFFFFFF
+}
+
+priv fn handled(args: u64) needs { std.Unsafe, Os } {
+    winda.ui.set(args, winda.api.KEY_ROUTED_EVENT_ARGS, winda.api.KEY_ROUTED_EVENT_ARGS_PUT_HANDLED, 1)
+}
+
+priv fn address_key(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let k = pressed(args)
+    if k != 13 && k != 27 { return }
+    handled(args)
+    let text = winda.ui.get_s(el(s, "AddressBox"), winda.api.TEXT_BOX, winda.api.TEXT_BOX_GET_TEXT).trim()
+    winda.ui.show(el(s, "AddressBox"), false)
+    winda.ui.show(el(s, "Crumbs"), true)
+    let _ = focus_list(s)
+    if k == 27 || text == "" || text == winda.shell.display_name(s.folder) { return }
+    let item = winda.shell.open(text) ?? 0
+    if item != 0 && winda.shell.attributes(item, winda.shell.IS_FOLDER) == 0 {
+        // The address of a file opens the file.
+        let _ = winda.shell.run([item], "", s.hwnd) ?? ()
+    } else { go(mut s, text) }
+    winda.sys.release(item)
+}
+
+// Navigation pane
+
+priv fn fill_nav(mut s: State) needs { std.Unsafe, Os } {
+    s.nav = []
+    nav_add(mut s, HOME, 0, false)
+    s.nav.push(NavRow { line: true })
+    let quick = winda.shell.open(QUICK) ?? 0
+    if quick != 0 {
+        let found = (try winda.shell.list(quick)).ok() ?? []
+        for e in found {
+            if !e.folder { winda.sys.release(e.item); continue }
+            let full = winda.shell.full_name(e.item)
+            let place = short(mut s, full)
+            s.nav.push(NavRow { item: e.item, name: e.name.clone(), place, pinned: winda.shell.pinned(e.item), quick: true })
+        }
+        winda.sys.release(quick)
+    }
+    s.nav.push(NavRow { line: true })
+    nav_add(mut s, COMPUTER, 0, true)
+    nav_expand(mut s, s.nav.len() - 1)
+    nav_add(mut s, NETWORK, 0, true)
+    nav_add(mut s, LINUX, 0, true)
+    draw_nav(s)
+}
+
+priv fn nav_add(mut s: State, place: str, depth: u64, parent: bool) needs { std.Unsafe, Os } {
+    let item = winda.shell.open(place) ?? 0
+    if item != 0 { s.nav.push(NavRow { item, name: winda.shell.display_name(item), place: winda.shell.full_name(item), depth, parent }) }
+}
+
+priv fn nav_expand(mut s: State, i: u64) needs { std.Unsafe, Os } {
+    let found = (try winda.shell.list(s.nav[i].item)).ok() ?? []
+    let at = i + 1
+    let depth = s.nav[i].depth + 1
+    let names: Vec<winda.shell.Entry> = move found
+    if !s.nav[i].place.starts_with(COMPUTER) { names.sort_by { a, b => if winda.shell.compare(a.name, b.name) < 0 { Ordering.Less } else { Ordering.Greater } } }
+    for e in names {
+        if !e.folder || e.hidden { winda.sys.release(e.item); continue }
+        let _ = try s.nav.insert(at, NavRow { item: e.item, name: e.name.clone(), place: winda.shell.full_name(e.item), depth, parent: true })
+        at += 1
+    }
+    s.nav[i].open = true
+}
+
+priv fn nav_collapse(mut s: State, i: u64) needs { std.Unsafe, Os } {
+    let depth = s.nav[i].depth
+    while i + 1 < s.nav.len() && s.nav[i + 1].depth > depth {
+        winda.sys.release(s.nav[i + 1].item)
+        let _ = try s.nav.remove(i + 1)
+    }
+    s.nav[i].open = false
+}
+
+priv fn draw_nav(s: State) needs { std.Unsafe, Os } {
+    let v = winda.ui.items(s.nav_el)
+    winda.ui.clear(v)
+    for i in 0..s.nav.len() {
+        let b = winda.ui.box_index(i)
+        winda.ui.append(v, b)
+        winda.sys.release(b)
+    }
+    winda.sys.release(v)
+}
+
+priv fn nav_row(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let a = winda.api.CONTAINER_CONTENT_CHANGING_EVENT_ARGS
+    if winda.ui.get(args, a, winda.api.CONTAINER_CONTENT_CHANGING_EVENT_ARGS_GET_IN_RECYCLE_QUEUE) & 0xFF != 0 { return }
+    let n = winda.ui.get(args, a, winda.api.CONTAINER_CONTENT_CHANGING_EVENT_ARGS_GET_ITEM_INDEX) & 0xFFFFFFFF
+    if n >= s.nav.len() { return }
+    let c = winda.ui.get(args, a, winda.api.CONTAINER_CONTENT_CHANGING_EVENT_ARGS_GET_ITEM_CONTAINER)
+    let r = winda.ui.get(c, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
+    let parts: Vec<u64> = [winda.ui.child(r, i) for i in 0..5]
+    let line = s.nav[n].line
+    winda.ui.set(c, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_PUT_IS_HIT_TEST_VISIBLE, if line { 0 } else { 1 })
+    winda.ui.show(parts[0], line)
+    winda.ui.show(parts[1], s.nav[n].parent)
+    winda.ui.set_f(parts[1], winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_PUT_OPACITY, if s.nav_hover { 1.0 } else { 0.0 })
+    winda.ui.show(parts[2], !line)
+    winda.ui.show(parts[3], !line)
+    winda.ui.show(parts[4], s.nav[n].pinned)
+    if !line {
+        let x = 28.0 + s.nav[n].depth.to_f64() * 8.0
+        winda.ui.text(parts[3], s.nav[n].name)
+        winda.ui.set(parts[2], winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, icon(mut s, s.nav[n].item, 16.0))
+        margin(parts[1], x - 14.0)
+        margin(parts[2], x)
+        margin(parts[3], x + 21.0)
+    }
+    for p in parts { winda.sys.release(p) }
+    winda.sys.release(r)
+    winda.sys.release(c)
+}
+
+priv fn margin(obj: u64, left: f64) needs { std.Unsafe, Os } {
+    let c = winda.sys.Api.calloc(4, 8)
+    std.ffi.MutPtr.from_raw<f64>(c).write(left)
+    winda.ui.set(obj, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_MARGIN, c)
+    winda.sys.Api.free(c)
+}
+
+priv fn nav_tap(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let .Some(i) = winda.ui.event_index(args) else { return }
+    if i >= s.nav.len() || s.nav[i].line { return }
+    let p = winda.sys.cast(args, winda.api.TAPPED_ROUTED_EVENT_ARGS) ?? 0
+    // GetPosition reads its argument as a UIElement and crashes on any other interface of the list.
+    let pane = winda.sys.cast(s.nav_el, winda.api.UI_ELEMENT) ?? 0
+    let at = winda.sys.get1(p, winda.api.TAPPED_ROUTED_EVENT_ARGS_GET_POSITION, pane) ?? 0
+    winda.sys.release(pane)
+    winda.sys.release(p)
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w64(c, at)
+    let x = std.ffi.MutPtr.from_raw<f32>(c).read().to_f64()
+    winda.sys.Api.free(c)
+    if s.nav[i].parent && x < 24.0 + s.nav[i].depth.to_f64() * 8.0 {
+        if s.nav[i].open { nav_collapse(mut s, i) } else { nav_expand(mut s, i) }
+        draw_nav(s)
+        mark_nav(s)
+        return
+    }
+    let place = s.nav[i].place.clone()
+    s.nav_pick = if s.nav[i].quick { place.clone() } else { "" }
+    go(mut s, place)
+}
+
+/// The arrows of the tree show only while the pointer is over the pane.
+priv fn nav_arrows(mut s: State, on: bool) needs { std.Unsafe, Os } {
+    s.nav_hover = on
+    let panel = winda.ui.get(s.nav_el, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
+    if panel == 0 { return }
+    let kids = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    for i in 0..winda.ui.count(kids) {
+        let c = winda.ui.at(kids, i)
+        let r = winda.ui.get(c, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
+        let a = winda.ui.child(r, 1)
+        winda.ui.set_f(a, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_PUT_OPACITY, if on { 1.0 } else { 0.0 })
+        winda.sys.release(a)
+        winda.sys.release(r)
+        winda.sys.release(c)
+    }
+    winda.sys.release(kids)
+    winda.sys.release(panel)
+}
+
+/// Selects the row of the open folder, or of its nearest parent that has one.
+priv fn mark_nav(s: State) needs { std.Unsafe, Os } {
+    let best: u64 = 0xFFFFFFFF
+    let k = s.crumbs.len()
+    // A Quick access row is marked only when it was the one clicked.
+    if k > 0 && s.nav_pick == s.crumbs[k - 1] {
+        for i in 0..s.nav.len() { if s.nav[i].quick && s.nav[i].place == s.nav_pick { best = i; break } }
+    }
+    while k > 0 && best == 0xFFFFFFFF {
+        k -= 1
+        for i in 0..s.nav.len() { if !s.nav[i].line && !s.nav[i].quick && s.nav[i].place == s.crumbs[k] { best = i; break } }
+    }
+    // A folder that is not in the tree, such as Documents, belongs to Home.
+    if best == 0xFFFFFFFF { best = 0 }
+    winda.ui.set(s.nav_el, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, best)
+}
+
+// Menus
+
+/// Opens a XAML menu under `target`. The n-th command in it raises `ev` with `ids[n]`.
+priv fn menu(s: State, xaml: str, ids: Vec<u64>, ev: u64, target: u64, first_icon: u64 = 0) needs { std.Unsafe, Os } {
+    let m = winda.ui.load(xaml) ?? 0
+    if m == 0 { return }
+    let items = winda.ui.get(m, winda.api.MENU_FLYOUT, winda.api.MENU_FLYOUT_GET_ITEMS)
+    let next: u64 = 0
+    hook(s, items, ids, ev, mut next)
+    if first_icon != 0 && winda.shell.stock_picture(first_icon, (16.0 * s.scale).to_u32()) is .Some(p) {
+        let src = winda.ui.image_source(p)
+        let ic = winda.ui.load("<ImageIcon/>") ?? 0
+        winda.ui.set(ic, winda.api.IMAGE_ICON, winda.api.IMAGE_ICON_PUT_SOURCE, src)
+        let base = winda.sys.cast(ic, winda.api.ICON_ELEMENT) ?? 0
+        let one = winda.ui.at(items, 0)
+        winda.ui.set(one, winda.api.MENU_FLYOUT_ITEM, winda.api.MENU_FLYOUT_ITEM_PUT_ICON, base)
+        winda.sys.release(one)
+        winda.sys.release(base)
+        winda.sys.release(ic)
+        winda.sys.release(src)
+    }
+    winda.sys.release(items)
+    let fe = winda.sys.cast(target, winda.api.FRAMEWORK_ELEMENT) ?? 0
+    winda.ui.set(m, winda.api.FLYOUT_BASE, winda.api.FLYOUT_BASE_SHOW_AT, fe)
+    winda.sys.release(fe)
+    winda.sys.release(m)
+}
+
+priv fn hook(s: State, items: u64, ids: Vec<u64>, ev: u64, mut next: u64) needs { std.Unsafe, Os } {
+    for i in 0..winda.ui.count(items) {
+        let x = winda.ui.at(items, i)
+        let sub = winda.sys.cast(x, winda.api.MENU_FLYOUT_SUB_ITEM) ?? 0
+        let leaf = winda.sys.cast(x, winda.api.MENU_FLYOUT_ITEM) ?? 0
+        if sub != 0 {
+            let inner = winda.sys.get(sub, winda.api.MENU_FLYOUT_SUB_ITEM_GET_ITEMS) ?? 0
+            hook(s, inner, ids, ev, mut next)
+            winda.sys.release(inner)
+        } else if leaf != 0 && next < ids.len() {
+            on(s, leaf, winda.api.MENU_FLYOUT_ITEM, winda.api.MENU_FLYOUT_ITEM_ADD_CLICK, ev, ids[next])
+            next += 1
+        }
+        winda.sys.release(leaf)
+        winda.sys.release(sub)
+        winda.sys.release(x)
+    }
+}
+
+priv fn mi(s: State, label: str, icon: str) -> str {
+    if icon == "" { return "<MenuFlyoutItem Padding=\"11,4,11,5\" Text=\"$label\"/>" }
+    "<MenuFlyoutItem Padding=\"11,4,11,5\" Text=\"$label\"><MenuFlyoutItem.Icon><ImageIcon>${icon_source(s, icon)}</ImageIcon></MenuFlyoutItem.Icon></MenuFlyoutItem>"
+}
+
+priv fn icon_source(s: State, name: str) -> str {
+    winda.view.icon(name, s.dark).replace("<Image Width=\"16\" Height=\"16\">", "").replace("Image.Source>", "ImageIcon.Source>").replace("</Image>", "")
+}
+
+priv fn check(label: str, on: bool) -> str { "<ToggleMenuFlyoutItem Padding=\"11,4,11,5\" Text=\"$label\" IsChecked=\"${if on { "True" } else { "False" }}\"/>" }
+
+priv fn radio(label: str, group: str, on: bool) -> str {
+    "<RadioMenuFlyoutItem Padding=\"11,4,11,5\" Text=\"$label\" GroupName=\"$group\" IsChecked=\"${if on { "True" } else { "False" }}\"/>"
+}
+
+/// The New menu lists what the shell offers for this folder: every registered file type.
+priv fn new_list(mut s: State) -> (str, Vec<u64>) needs { std.Unsafe, Os } {
+    if s.new_menu != 0 { winda.sys.release(s.new_menu); let _ = winda.sys.Api.popup_free(s.new_pop) }
+    s.new_menu = winda.shell.new_menu(s.folder) ?? 0
+    s.new_ids = []
+    if s.new_menu == 0 { return ("", []) }
+    let x = "<MenuFlyout Placement=\"BottomEdgeAlignedLeft\">$DROP"
+    for e in winda.shell.new_items(s.new_menu, mut s.new_pop) {
+        if e.text == "" { x.push("<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>"); continue }
+        let first = s.new_ids.len() == 0
+        x.push(mi(s, winda.ui.esc(e.text.replace("&", "")), if s.look_of == LIBRARIES { "" } else if first { "newfolder" } else { "" }))
+        s.new_ids.push(e.id)
+    }
+    x.push("</MenuFlyout>")
+    let ids: Vec<u64> = [NEW_ITEM + i for i in 0..s.new_ids.len()]
+    (x, ids)
+}
+
+priv fn open_new(mut s: State) needs { std.Unsafe, Os } {
+    let m = new_list(mut s)
+    menu(s, m.0, m.1, EV_ACT, el(s, "New"), if s.look_of == LIBRARIES { 1001 } else { 0 })
+}
+
+priv fn sort_list(s: State) -> (str, Vec<u64>) {
+    let x = ""
+    let ids: Vec<u64> = []
+    columns(s, mut x, mut ids, "col", s.sort, SORT_COL)
+    x.push("<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>${radio(t(s, "Ascending", "Rosnąco"), "dir", !s.desc)}${radio(t(s, "Descending", "Malejąco"), "dir", s.desc)}")
+    ids.push(ASCENDING)
+    ids.push(DESCENDING)
+    (x, ids)
+}
+
+priv fn group_list(s: State) -> (str, Vec<u64>) {
+    let x = ""
+    let ids: Vec<u64> = []
+    columns(s, mut x, mut ids, "group", s.group, GROUP_COL)
+    if s.group != 0 {
+        x.push("${radio(t(s, "(None)", "(Brak)"), "group", false)}<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>${radio(t(s, "Ascending", "Rosnąco"), "gdir", !s.group_desc)}${radio(t(s, "Descending", "Malejąco"), "gdir", s.group_desc)}")
+        for id in [GROUP_NONE, GROUP_UP, GROUP_DOWN] { ids.push(id) }
+    }
+    (x, ids)
+}
+
+/// The entries of the Sort menu.
+priv fn sort_body(s: State) -> (str, Vec<u64>) needs { std.Unsafe, Os } {
+    let a = sort_list(s)
+    let b = group_list(s)
+    let ids = a.1.clone()
+    for id in b.1 { ids.push(id) }
+    let first = a.0.replace("Padding=\"-4,4,-4,4\"", "Padding=\"-4,1,-4,1\"")
+    ("$first<MenuFlyoutSeparator Padding=\"-4,1,-4,1\"/><MenuFlyoutSubItem Padding=\"11,4,11,5\" Text=\"${t(s, "Group by", "Grupuj według")}\">${b.0}</MenuFlyoutSubItem>", ids)
+}
+
+priv fn open_sort(s: State) needs { std.Unsafe, Os } {
+    let b = sort_body(s)
+    menu(s, "<MenuFlyout Placement=\"Bottom\">$DROP${b.0}</MenuFlyout>", b.1, EV_ACT, el(s, "Sort"))
+}
+
+/// The columns to sort or group by. The rare ones are under More when sorting.
+priv fn columns(s: State, mut x: str, mut ids: Vec<u64>, set: str, on: u32, base: u64) {
+    for i in 0..SORTS.len() {
+        if i == 3 && base == SORT_COL { x.push("<MenuFlyoutSubItem Padding=\"11,4,11,5\" Text=\"${t(s, "More", "Więcej")}\">") }
+        x.push(radio(title(s, SORTS[i]), set, on == SORTS[i]))
+        ids.push(base + i)
+    }
+    if base == SORT_COL { x.push("</MenuFlyoutSubItem>") }
+}
+
+priv fn modes(s: State) -> Vec<(u64, str, str)> {
+    [
+        (EXTRA_LARGE, t(s, "Extra large icons", "Bardzo duże ikony"), "extralarge"), (LARGE, t(s, "Large icons", "Duże ikony"), "large"), (MEDIUM, t(s, "Medium icons", "Średnie ikony"), "medium"), (SMALL, t(s, "Small icons", "Małe ikony"), "smallicon"),
+        (LIST, t(s, "List", "Lista"), "list"), (DETAILS, t(s, "Details", "Szczegóły"), "details"), (TILES, t(s, "Tiles", "Kafelki"), "tile"), (CONTENT, t(s, "Content", "Zawartość"), "content"),
+    ]
+}
+
+priv fn mode_list(s: State) -> (str, Vec<u64>) {
+    let m = mode(s)
+    let x = ""
+    let ids: Vec<u64> = []
+    for p in modes(s) {
+        x.push(radio(p.1, "mode", p.0 == m).replace("/>", "><RadioMenuFlyoutItem.Icon><ImageIcon>${icon_source(s, "windows.iconsize.${p.2}")}</ImageIcon></RadioMenuFlyoutItem.Icon></RadioMenuFlyoutItem>"))
+        ids.push(MODE + p.0)
+    }
+    (x, ids)
+}
+
+/// The entries of the View menu.
+priv fn view_body(s: State) -> (str, Vec<u64>) needs { std.Unsafe, Os } {
+    let m = mode_list(s)
+    let x = m.0.clone()
+    let ids = m.1.clone()
+    x.push("<MenuFlyoutSeparator Padding=\"-4,1,-4,1\"/><RadioMenuFlyoutItem Padding=\"11,4,11,5\" Text=\"${t(s, "Details pane", "Okienko szczegółów")}\" GroupName=\"pane\" IsChecked=\"${if s.pane_last == 2 { "True" } else { "False" }}\"><RadioMenuFlyoutItem.Icon><ImageIcon>${icon_source(s, "windows.previewpane")}</ImageIcon></RadioMenuFlyoutItem.Icon></RadioMenuFlyoutItem><RadioMenuFlyoutItem Padding=\"11,4,11,5\" Text=\"${t(s, "Preview pane", "Okienko podglądu")}\" GroupName=\"pane\" IsChecked=\"${if s.pane_last == 1 { "True" } else { "False" }}\"><RadioMenuFlyoutItem.Icon><ImageIcon>${icon_source(s, "windows.readingpane")}</ImageIcon></RadioMenuFlyoutItem.Icon></RadioMenuFlyoutItem>")
+    x.push("<MenuFlyoutSeparator Padding=\"-4,1,-4,1\"/><MenuFlyoutSubItem Padding=\"11,4,11,5\" Text=\"${t(s, "Show", "Pokaż")}\">")
+    x.push(check(t(s, "Navigation pane", "Okienko nawigacji"), s.nav_on))
+    x.push(check(t(s, "Compact view", "Widok kompaktowy"), s.compact))
+    x.push(check(t(s, "File name extensions", "Rozszerzenia nazw plików"), s.endings))
+    x.push(check(t(s, "Hidden items", "Ukryte elementy"), s.hidden))
+    x.push("</MenuFlyoutSubItem>")
+    ids.push(DETAILS_PANE)
+    ids.push(PREVIEW_PANE)
+    for id in [SHOW_NAV, COMPACT, SHOW_EXTENSIONS, SHOW_HIDDEN] { ids.push(id) }
+    (x, ids)
+}
+
+priv fn open_view(s: State) needs { std.Unsafe, Os } {
+    let b = view_body(s)
+    menu(s, "<MenuFlyout Placement=\"Bottom\">$DROP${b.0}</MenuFlyout>", b.1, EV_ACT, el(s, "View"))
+}
+
+priv fn open_more(s: State) needs { std.Unsafe, Os } {
+    let x = "<MenuFlyout Placement=\"BottomEdgeAlignedRight\">${DROP.replace("0,7,0,0", "0,4,0,0")}"
+    let ids: Vec<u64> = []
+    let b = bar(s)
+    let some = selected(s).len() > 0
+    let one = selected(s).len() == 1
+    for i in b.1..b.0.len() {
+        let p = b.0[i]
+        let label = match p.act {
+            CUT => t(s, "Cut", "Wytnij")
+            COPY => t(s, "Copy", "Kopiuj")
+            PASTE => t(s, "Paste", "Wklej")
+            RENAME => t(s, "Rename", "Zmień nazwę")
+            SHARE => t(s, "Share", "Udostępnij")
+            DELETE => t(s, "Delete", "Usuń")
+            SORT => t(s, "Sort", "Sortuj")
+            VIEW => t(s, "View", "Wyświetl")
+            FILTER => t(s, "Filter", "Filtr")
+            EXTRACT => t(s, "Extract all", "Wyodrębnij wszystkie")
+            WALLPAPER => t(s, "Set as background", "Ustaw jako tło")
+            _ => t(s, "Rotate left", "Obróć w lewo")
+        }
+        if p.act == SORT || p.act == VIEW || p.act == FILTER {
+            let body = if p.act == SORT { sort_body(s) } else if p.act == VIEW { view_body(s) } else { filter_body(s) }
+            x.push("<MenuFlyoutSubItem Padding=\"11,4,11,5\" Text=\"$label\"${if p.act == SORT && mode(s) == HOME_PAGE { " IsEnabled=\"False\"" } else { "" }}><MenuFlyoutSubItem.Icon><ImageIcon>${icon_source(s, p.icon)}</ImageIcon></MenuFlyoutSubItem.Icon>${body.0}</MenuFlyoutSubItem>")
+            for id in body.1 { ids.push(id) }
+        } else {
+            let on = if p.act == PASTE { can_paste(s) } else if p.act == RENAME { one } else if p.act == SHARE { can_share(s) } else if p.act <= DELETE { some } else { true }
+            x.push(if on { mi(s, label, p.icon) } else { mi(s, label, p.icon).replace("<MenuFlyoutItem Padding", "<MenuFlyoutItem IsEnabled=\"False\" Padding") })
+            ids.push(p.act)
+        }
+    }
+    if b.1 < b.0.len() { x.push("<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>") }
+    let before = ids.len()
+    for p in [(winda.shell.UNDO, UNDO, "windows.undo", t(s, "Undo", "Cofnij")), (winda.shell.REDO, REDO, "windows.redo", t(s, "Redo", "Ponów"))] {
+        if winda.shell.command(p.0, []) is .Some(c) { winda.sys.release(c.com); x.push(mi(s, p.3, p.2)); ids.push(p.1) }
+    }
+    if ids.len() > before { x.push("<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>") }
+    if winda.shell.path(s.folder) != "" { x.push("${mi(s, t(s, "Pin to Quick access", "Przypnij do widoku Szybki dostęp"), "windows.pintohome")}<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>"); ids.push(PIN_HERE) }
+    x.push("${mi(s, t(s, "Select all", "Zaznacz wszystko"), "windows.selectall")}${mi(s, t(s, "Select none", "Nie zaznaczaj nic"), "windows.selectnone")}${mi(s, t(s, "Invert selection", "Odwróć zaznaczenie"), "windows.invertselection")}<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>${mi(s, t(s, "Properties", "Właściwości"), "windows.properties")}${mi(s, t(s, "Options", "Opcje"), "windows.folderoptions")}</MenuFlyout>")
+    for id in [SELECT_ALL, SELECT_NONE, INVERT, PROPERTIES, OPTIONS] { ids.push(id) }
+    menu(s, x, ids, EV_ACT, el(s, "More"))
+}
+
+/// The menu of "..." in the address bar: the folders that did not fit, the nearest one first.
+priv fn hidden_crumbs(s: State) needs { std.Unsafe, Os } {
+    let v = winda.ui.get(el(s, "Crumbs"), winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    let x = "<MenuFlyout Placement=\"BottomEdgeAlignedLeft\">$DROP"
+    let ids: Vec<u64> = []
+    let i = s.crumbs.len()
+    while i > 0 {
+        i -= 1
+        let c = winda.ui.at(v, 3 + i * 2)
+        let gone = winda.ui.get(c, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_GET_VISIBILITY) & 0xFFFFFFFF != 0
+        winda.sys.release(c)
+        if !gone { continue }
+        let f = winda.shell.open(s.crumbs[i]) ?? 0
+        if f == 0 { continue }
+        x.push("<MenuFlyoutItem Padding=\"11,4,11,5\" Text=\"${winda.ui.esc(winda.shell.display_name(f))}\"/>")
+        winda.sys.release(f)
+        ids.push(i)
+    }
+    x.push("</MenuFlyout>")
+    let target = winda.ui.at(v, 2)
+    if ids.len() > 0 { menu(s, x, ids, EV_CRUMB, target) }
+    winda.sys.release(target)
+    winda.sys.release(v)
+}
+
+/// Runs one of Windows' own commands on the selection.
+priv fn windows_command(mut s: State, clsid: str, on_selection: bool) needs { std.Unsafe, Os } {
+    let items: Vec<u64> = if on_selection { selected_items(s) } else { [] }
+    if winda.shell.command(clsid, items) is .Some(c) {
+        let _ = winda.shell.command_run(c.com, items) ?? ()
+        winda.sys.release(c.com)
+        s.dirty = 1
+    }
+}
+
+/// A point of the file area as a point of the screen.
+priv fn on_screen(s: State, point: u64) -> u64 needs { std.Unsafe, Os } {
+    let files = winda.sys.cast(el(s, "Files"), winda.api.UI_ELEMENT) ?? 0
+    let to = winda.sys.cast(s.root, winda.api.UI_ELEMENT) ?? 0
+    let tr = winda.sys.get1(files, winda.api.UI_ELEMENT_TRANSFORM_TO_VISUAL, to) ?? 0
+    let p = pair(if tr == 0 { 0 } else { winda.sys.get1(tr, winda.api.GENERAL_TRANSFORM_TRANSFORM_POINT, point) ?? 0 })
+    // The corner of the screen inside the window is how far the window is moved.
+    let c = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Api.to_client(s.hwnd, c)
+    let x = std.ffi.MutPtr.from_raw<i32>(c)
+    let y = std.ffi.MutPtr.from_raw<i32>(c + 4)
+    x.write((p.0 * s.scale).to_i32() - x.read())
+    y.write((p.1 * s.scale).to_i32() - y.read())
+    let r = winda.sys.r64(c)
+    winda.sys.Api.free(c)
+    for o in [tr, to, files] { winda.sys.release(o) }
+    r
+}
+
+/// The right-click menu: a row of icons and a list, as in Windows 11, or the classic one where File Explorer opens that.
+priv fn context(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let under: Option<u64> = if args == 0 { .None } else { hit(s, args) }
+    if args == 0 {
+        // Opened with the keyboard: the selection stays.
+    } else if under is .Some(n) {
+        if n < s.items.len() && !selected(s).contains(n) { select(mut s, [n]); status(s) }
+    } else { select(mut s, []); status(s) }
+    if winda.shell.old_menus() {
+        if args == 0 { s.menu_at = on_screen(s, key_point(s)) }
+        s.classic = 2
+        return
+    }
+    let sel = selected(s)
+    let x = "<CommandBarFlyout AlwaysExpanded=\"True\">"
+    let ids: Vec<u64> = []
+    let top: Vec<(u64, str, str)> = [(CUT, "windows.cut", t(s, "Cut", "Wytnij")), (COPY, "windows.copy", t(s, "Copy", "Kopiuj")), (PASTE, "windows.paste", t(s, "Paste", "Wklej")), (RENAME, "windows.rename", t(s, "Rename", "Zmień nazwę")), (SHARE, "Windows.ModernShare", t(s, "Share", "Udostępnij")), (DELETE, "windows.recycle", t(s, "Delete", "Usuń"))]
+    for b in top {
+        let want = if sel.len() == 0 { b.0 == PASTE && can_paste(s) } else { b.0 != PASTE && (b.0 != RENAME || sel.len() == 1) && (b.0 != SHARE || can_share(s)) }
+        if want { x.push(bar_button(s, b.2, b.1, "")); ids.push(b.0) }
+    }
+    x.push("<CommandBarFlyout.SecondaryCommands>")
+    for c in s.commands { winda.sys.release(c) }
+    s.commands = []
+    let rows: Vec<(u64, str, str, str)> = []
+    let line: u64 = 0
+    let first_line: u64 = 0
+    let subs: Map<u64, (str, Vec<u64>)> = Map.new()
+    if sel.len() == 0 {
+        rows.push((VIEW_SUB, "windows.iconsize.extralarge", t(s, "View", "Widok"), ""))
+        rows.push((SORT_SUB, "SortBy", t(s, "Sort by", "Sortuj według"), ""))
+        rows.push((GROUP_SUB, "windows.groupbycolumn", t(s, "Group by", "Grupuj według"), ""))
+        first_line = rows.len()
+        if winda.shell.command(winda.shell.UNDO, []) is .Some(c) { winda.sys.release(c.com); rows.push((UNDO, "windows.undo", t(s, "Undo", "Cofnij"), "Ctrl+Z")) }
+        if winda.shell.path(s.folder) != "" { rows.push((NEW_SUB, "windows.newitem", t(s, "New", "Nowy"), "")) }
+    } else {
+        rows.push((OPEN, "windows.openfolder", t(s, "Open", "Otwórz"), "Enter"))
+        if s.items[sel[0]].folder {
+            rows.push((OPEN_TAB, "windows.opennewtab", t(s, "Open in new tab", "Otwórz na nowej karcie"), ""))
+            rows.push((OPEN_WINDOW, "windows.opennewwindow", t(s, "Open in new window", "Otwórz w nowym oknie"), ""))
+            rows.push((PIN, "windows.pintohome", t(s, "Pin to Quick access", "Przypnij do widoku Szybki dostęp"), ""))
+        } else {
+            rows.push((OPEN_WITH, "windows.openwith", t(s, "Open with", "Otwórz za pomocą"), ""))
+            if winda.shell.command(winda.shell.FAVORITE, selected_items(s)) is .Some(c) { winda.sys.release(c.com); rows.push((FAVORITE, "windows.pintohomefile", t(s, "Add to Favorites", "Dodaj do ulubionych"), "")) }
+        }
+        if winda.shell.path(s.items[sel[0]].item) != "" { rows.push((ZIP, "Windows.Zip.Action", t(s, "Compress to ZIP file", "Skompresuj do pliku ZIP"), "")) }
+        if zip_of(s) != "" { rows.push((EXTRACT, "windows.compressedfile.extract", t(s, "Extract All...", "Wyodrębnij wszystkie..."), "")) }
+        rows.push((COPY_PATH, "windows.copyaspath", t(s, "Copy as path", "Kopiuj jako ścieżkę"), "Ctrl+Shift+C"))
+    }
+    rows.push((PROPERTIES, "windows.properties", t(s, "Properties", "Właściwości"), "Alt+Enter"))
+    line = rows.len()
+    let found = app_commands(mut s, sel)
+    for i in 0..found.len() { rows.push((EXTENSION + i, "", winda.ui.esc(found[i].title.replace("&", "")), "")) }
+    rows.push((CLASSIC, "expandtoclassic", t(s, "Show more options", "Pokaż więcej opcji"), "Shift+F10"))
+    for i in 0..rows.len() {
+        let new_line = first_line > 0 && (i == first_line || rows[i].0 == PROPERTIES)
+        if rows[i].0 == CLASSIC || new_line || (i == line && found.len() > 0) { x.push("<AppBarSeparator/>") }
+        let b = bar_button(s, rows[i].2, rows[i].1, rows[i].3)
+        if rows[i].0 >= VIEW_SUB && rows[i].0 <= NEW_SUB {
+            let m = match rows[i].0 { VIEW_SUB => mode_list(s), SORT_SUB => sort_list(s), GROUP_SUB => group_list(s), _ => new_list(mut s) }
+            let body = if rows[i].0 == NEW_SUB { m.0.clone() } else { "<MenuFlyout>${m.0}</MenuFlyout>" }
+            if body != "" { b = b.replace("</AppBarButton>", "<AppBarButton.Flyout>$body</AppBarButton.Flyout></AppBarButton>") }
+            subs.insert(rows[i].0, move m)
+        }
+        x.push(b)
+        ids.push(rows[i].0)
+    }
+    x.push("</CommandBarFlyout.SecondaryCommands></CommandBarFlyout>")
+    let f = winda.ui.load(x) ?? 0
+    if f == 0 { return }
+    let next: u64 = 0
+    for n in [winda.api.COMMAND_BAR_FLYOUT_GET_PRIMARY_COMMANDS, winda.api.COMMAND_BAR_FLYOUT_GET_SECONDARY_COMMANDS] {
+        let watched = winda.ui.get(f, winda.api.COMMAND_BAR_FLYOUT, n)
+        // IVector<ICommandBarElement>
+        let v = winda.sys.cast(watched, "45a61863-77e4-5fa9-bc53-30e5fe104fb8") ?? 0
+        winda.sys.release(watched)
+        if v == 0 { continue }
+        for i in 0..winda.ui.count(v) {
+            let c = winda.ui.at(v, i)
+            let b = winda.sys.cast(c, winda.api.BUTTON_BASE) ?? 0
+            if b != 0 {
+                if ids[next] >= EXTENSION { app_icon(s, c, found[ids[next] - EXTENSION].icon) }
+                if subs.get_cloned(ids[next]) is .Some(m) {
+                    let fly = winda.ui.get(c, winda.api.BUTTON, winda.api.BUTTON_GET_FLYOUT)
+                    let items = winda.ui.get(fly, winda.api.MENU_FLYOUT, winda.api.MENU_FLYOUT_GET_ITEMS)
+                    let k: u64 = 0
+                    hook(s, items, m.1, EV_ACT, mut k)
+                    winda.sys.release(items)
+                    winda.sys.release(fly)
+                } else { on_click(s, b, EV_ACT, ids[next]) }
+                next += 1
+            }
+            winda.sys.release(b)
+            winda.sys.release(c)
+        }
+        winda.sys.release(v)
+    }
+    show_at(s, f, args)
+    winda.sys.release(s.flyout)
+    s.flyout = f
+}
+
+/// The entries that installed apps add for the selection. Their commands stay in `s.commands` until the next menu.
+priv fn app_commands(mut s: State, sel: Vec<u64>) -> Vec<winda.shell.Command> needs { std.Unsafe, Os } {
+    if s.extensions.is_none() { s.extensions = .Some(winda.shell.extensions()) }
+    let clsids: Vec<str> = []
+    if s.extensions is .Some(all) {
+        for e in all {
+            let fits = if sel.len() == 0 { e.kind == "Directory\\Background" && winda.shell.path(s.folder) != "" } else { true }
+            for i in sel {
+                let x = s.items[i]
+                fits = fits && (if x.folder { e.kind == "Directory" } else { e.kind == "*" || (e.kind.starts_with(".") && std.text.lower(x.name).ends_with(std.text.lower(e.kind))) })
+            }
+            if fits && !clsids.contains(e.clsid) { clsids.push(e.clsid.clone()) }
+        }
+    }
+    let items: Vec<u64> = if sel.len() == 0 { [s.folder] } else { selected_items(s) }
+    let out: Vec<winda.shell.Command> = []
+    for c in clsids {
+        if winda.shell.command(c, items) is .Some(x) { if x.title == "" { winda.sys.release(x.com) } else { s.commands.push(x.com); out.push(x) } }
+    }
+    out
+}
+
+/// Draws the icon an app gives for its entry, a file name that may end in a comma and a number.
+priv fn app_icon(s: State, button: u64, place: str) needs { std.Unsafe, Os } {
+    let file = place.split(",")
+    if file.len() == 0 || file[0] == "" { return }
+    let item = winda.shell.open(file[0].replace("\"", "").replace("/", "\\")) ?? 0
+    if item == 0 { return }
+    if winda.shell.picture(item, (16.0 * s.scale).to_u32(), true) is .Some(p) {
+        let src = winda.ui.image_source(p)
+        let ic = winda.ui.load("<ImageIcon/>") ?? 0
+        winda.ui.set(ic, winda.api.IMAGE_ICON, winda.api.IMAGE_ICON_PUT_SOURCE, src)
+        let base = winda.sys.cast(ic, winda.api.ICON_ELEMENT) ?? 0
+        winda.ui.set(button, winda.api.APP_BAR_BUTTON, winda.api.APP_BAR_BUTTON_PUT_ICON, base)
+        winda.sys.release(base)
+        winda.sys.release(ic)
+        winda.sys.release(src)
+    }
+    winda.sys.release(item)
+}
+
+priv fn bar_button(s: State, label: str, icon: str, keys: str) -> str {
+    "<AppBarButton Label=\"$label\" ToolTipService.ToolTip=\"$label\" KeyboardAcceleratorTextOverride=\"$keys\">${if icon == "" { "</AppBarButton>" } else { "<AppBarButton.Icon><ImageIcon>${icon_source(s, icon)}</ImageIcon></AppBarButton.Icon></AppBarButton>" }}"
+}
+
+/// Where a menu opened with the keyboard goes: the middle of the icon of the first selected file, as two 32-bit floats.
+priv fn key_point(s: State) -> u64 needs { std.Unsafe, Os } {
+    let x = 40.0
+    let y = 40.0
+    let sel = selected(s)
+    let found = false
+    for list in views(s) {
+        for c in cells(s, list, el(s, "Files")) {
+            // A selected file that is scrolled away leaves the menu in the corner.
+            if !found && sel.contains(c.item) && c.y >= 0.0 {
+                found = true
+                let icons = mode(s) < SMALL
+                x = c.x + (if icons { c.w / 2.0 } else { 13.0 })
+                y = c.y + (if icons { tile_px(mode(s)) / 2.0 + 2.0 } else { std.num.min(c.h / 2.0 + 1.5, 28.0) })
+            }
+            winda.sys.release(c.el)
+        }
+    }
+    let b = winda.sys.Api.calloc(1, 8)
+    std.ffi.MutPtr.from_raw<f32>(b).write(x.to_f32())
+    std.ffi.MutPtr.from_raw<f32>(b + 4).write(y.to_f32())
+    let r = winda.sys.r64(b)
+    winda.sys.Api.free(b)
+    r
+}
+
+priv fn show_at(s: State, flyout: u64, args: u64) needs { std.Unsafe, Os } {
+    let files = el(s, "Files")
+    let target = winda.sys.cast(files, winda.api.UI_ELEMENT) ?? 0
+    let a = if args == 0 { 0 } else { winda.sys.cast(args, winda.api.RIGHT_TAPPED_ROUTED_EVENT_ARGS) ?? 0 }
+    let at = if a == 0 { key_point(s) } else { winda.sys.get1(a, winda.api.RIGHT_TAPPED_ROUTED_EVENT_ARGS_GET_POSITION, target) ?? 0 }
+    let values = winda.sys.factory("Windows.Foundation.PropertyValue", winda.api.PROPERTY_VALUE_STATICS) ?? 0
+    let boxed = winda.sys.get1(values, winda.api.PROPERTY_VALUE_STATICS_CREATE_POINT, at) ?? 0
+    // IReference<Point>
+    let point = winda.sys.cast(boxed, "84f14c22-a00a-5272-8d3d-82112e66df00") ?? 0
+    let o = compose("Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions", winda.api.FLYOUT_SHOW_OPTIONS_FACTORY) ?? 0
+    winda.ui.set(o, winda.api.FLYOUT_SHOW_OPTIONS, winda.api.FLYOUT_SHOW_OPTIONS_PUT_POSITION, point)
+    winda.ui.set(o, winda.api.FLYOUT_SHOW_OPTIONS, winda.api.FLYOUT_SHOW_OPTIONS_PUT_PLACEMENT, 7)
+    let fb = winda.sys.cast(flyout, winda.api.FLYOUT_BASE) ?? 0
+    let dep = winda.sys.cast(files, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? target
+    let _ = winda.sys.Com.c3(winda.sys.slot(fb, winda.api.FLYOUT_BASE_SHOW_AT_WITH_OPTIONS), fb, dep, o)
+    for p in [fb, o, point, boxed, values, a, target, files] { winda.sys.release(p) }
+}
+
+// Commands
+
+priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
+    if s.flyout != 0 {
+        // A click in a submenu closes only the submenu.
+        let b = winda.sys.cast(s.flyout, winda.api.FLYOUT_BASE) ?? 0
+        let _ = winda.sys.call(b, winda.api.FLYOUT_BASE_HIDE) ?? ()
+        winda.sys.release(b)
+        winda.sys.release(s.flyout)
+        s.flyout = 0
+    }
+    if a >= EXTENSION {
+        if a - EXTENSION < s.commands.len() {
+            let sel = selected_items(s)
+            let _ = winda.shell.command_run(s.commands[a - EXTENSION], if sel.len() == 0 { [s.folder] } else { sel }) ?? ()
+            s.dirty = 1
+        }
+        return
+    }
+    if a >= NEW_ITEM { create_from_menu(mut s, a - NEW_ITEM); return }
+    if a >= MODE && a < MODE + 8 { set_mode(mut s, a - MODE); return }
+    if a >= SORT_COL && a < SORT_COL + 8 { let c = SORTS[a - SORT_COL]; if c != s.sort { sort_by(mut s, c) }; return }
+    if a >= GROUP_COL && a < GROUP_COL + 8 { group_by(mut s, SORTS[a - GROUP_COL]); return }
+    if a >= FILTER_BY && a < FILTER_BY + 7 { s.filter = a - FILTER_BY; fill_home(mut s); return }
+    if a >= PIVOT && a < PIVOT + 3 { s.pivot = a - PIVOT; fill_home(mut s); return }
+    if a >= FOLD && a < FOLD + 2 { s.fold = s.fold ^ (1 << (a - FOLD)); fill_home(mut s); return }
+    match a {
+        100 => open_filter(s)
+        1 => {
+            let .Some(p) = (try s.tabs[s.cur].back.pop()).ok() else { return }
+            let here = s.tabs[s.cur].place.clone()
+            let name = winda.shell.display_name(s.folder)
+            if show_place(mut s, p) { s.tabs[s.cur].fwd.push(here); history(s); select_name(mut s, name) }
+        }
+        2 => {
+            let .Some(p) = (try s.tabs[s.cur].fwd.pop()).ok() else { return }
+            let here = s.tabs[s.cur].place.clone()
+            if show_place(mut s, p) { s.tabs[s.cur].back.push(here); history(s) }
+        }
+        3 => {
+            let .Some(up) = winda.shell.parent(s.folder) else { return }
+            s.next_pick = winda.shell.display_name(s.folder)
+            let p = if has_parent(up) { winda.shell.full_name(up) } else { ROOT.clone() }
+            if is_short(s.tabs[s.cur].place) { p = short(mut s, p) }
+            winda.sys.release(up)
+            go(mut s, p)
+        }
+        4 => reload(mut s)
+        5 => open_new(mut s)
+        6 => verb(s, "cut")
+        7 => { verb(s, "copy"); status(s) }
+        8 => { let _ = winda.shell.run([s.folder], "paste", s.hwnd) ?? (); s.dirty = 1 }
+        9 => rename_start(mut s)
+        10 => verb(s, "Windows.ModernShare")
+        11 => { let _ = winda.shell.run(selected_items(s), "delete", s.hwnd, down(16)) ?? (); s.dirty = 1 }
+        12 => open_sort(s)
+        13 => open_view(s)
+        14 => open_more(s)
+        15 => { let p = if s.pane == 0 { s.pane_last } else { 0 }; set_pane(mut s, p) }
+        145 => { let p: u64 = if s.pane == 2 { 0 } else { 2 }; set_pane(mut s, p) }
+        151 => { let p: u64 = if s.pane == 1 { 0 } else { 1 }; set_pane(mut s, p) }
+        140 => group_by(mut s, 0)
+        141 => { s.group_desc = false; resort(mut s) }
+        142 => { s.group_desc = true; resort(mut s) }
+        143 => windows_command(mut s, winda.shell.UNDO, false)
+        144 => windows_command(mut s, winda.shell.REDO, false)
+        146 => verb(s, "setdesktopwallpaper")
+        155 => extract(mut s)
+        156 => menu(s, "<MenuFlyout Placement=\"BottomEdgeAlignedLeft\">${mi(s, t(s, "Open Network and Sharing Center", "Otwórz Centrum sieci i udostępniania"), "")}</MenuFlyout>", [NET_CENTER], EV_ACT, el(s, "NetLabel"))
+        157 => { s.net_closed = true; net_bar(s) }
+        158 => launch("control.exe", "/name Microsoft.NetworkAndSharingCenter")
+        147 => { verb(s, "rotate270"); s.dirty = 1 }
+        148 => windows_command(mut s, winda.shell.FAVORITE, true)
+        149 => { let _ = winda.shell.zip(selected_items(s)) ?? (); s.dirty = 1 }
+        150 => { let _ = winda.shell.run([s.folder], "pintohome", s.hwnd) ?? (); fill_nav(mut s); mark_nav(s) }
+        20 => create(mut s, t(s, "New folder", "Nowy folder"), true)
+        21 => create(mut s, t(s, "New Text Document.txt", "Nowy Dokument tekstowy.txt"), false)
+        50 => { s.desc = false; resort(mut s) }
+        51 => { s.desc = true; resort(mut s) }
+        152 => { s.nav_on = !s.nav_on; grid_width(el(s, "NavColumn"), if s.nav_on { s.nav_w } else { 0.0 }); winda.ui.show(s.nav_el, s.nav_on) }
+        153 => { s.compact = !s.compact; winda.shell.save_setting("UseCompactMode", if s.compact { 1 } else { 0 }); fill_list(mut s, false) }
+        154 => { s.endings = !s.endings; winda.shell.save_shown(s.hidden, s.endings); cut_names(mut s); refill(mut s) }
+        70 => { s.hidden = !s.hidden; winda.shell.save_shown(s.hidden, s.endings); reload(mut s) }
+        71 => { winda.ui.call(view_el(s), winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_SELECT_ALL); status(s) }
+        72 => { select(mut s, []); status(s) }
+        73 => { let old = selected(s); select(mut s, [i for i in 0..s.items.len() if !old.contains(i)]); status(s) }
+        74 => { let sel = selected_items(s); let _ = winda.shell.run(if sel.len() == 0 { [s.folder] } else { sel }, "properties", s.hwnd) ?? () }
+        75 => launch("rundll32.exe", "shell32.dll,Options_RunDLL 0")
+        80 => open_selected(mut s)
+        81 => { for i in selected(s) { if s.items[i].folder { let p = winda.shell.full_name(s.items[i].item); if is_short(s.tabs[s.cur].place) || mode(s) == HOME_PAGE { p = short(mut s, p) }; add_tab(mut s, p); return } } }
+        82 => { for i in selected(s) { if s.items[i].folder { new_window(winda.shell.full_name(s.items[i].item)) } } }
+        83 => verb(s, "openas")
+        84 => verb(s, "copyaspath")
+        85 => { verb(s, "pintohome"); fill_nav(mut s); mark_nav(s) }
+        86 => { s.classic = 6 }
+        87 => add_tab(mut s, HOME.clone())
+        88 => close_tab(mut s, s.cur)
+        89 => edit_address(mut s)
+        _ => {}
+    }
+}
+
+priv fn resort(mut s: State) needs { std.Unsafe, Os } { order(mut s); header(s); fill_list(mut s, false) }
+
+priv fn verb(s: State, name: str) needs { std.Unsafe, Os } { let _ = winda.shell.run(selected_items(s), name, s.hwnd) ?? () }
+
+priv fn launch(file: str, params: str) needs { std.Unsafe, Os } {
+    let f = winda.sys.wide(file)
+    let p = winda.sys.wide(params)
+    let _ = winda.sys.Api.execute(0, 0, f, p, 0, 1)
+    winda.sys.Api.free(p)
+    winda.sys.Api.free(f)
+}
+
+/// What File Explorer adds to the classic menu of the open folder.
+pub fn menu_extra(s: State) -> Vec<winda.shell.Extra> needs { std.Unsafe, Os } {
+    let out: Vec<winda.shell.Extra> = []
+    if selected(s).len() > 0 { return out }
+    let m = mode(s)
+    out.push(extra(0, t(s, "View", "Widok"), 0, false))
+    for p in modes(s) { out.push(extra(1, p.1.clone(), MODE + p.0, p.0 == m)) }
+    out.push(extra(0, t(s, "Sort by", "Sortuj według"), 0, false))
+    for i in 0..SORTS.len() { out.push(extra(1, title(s, SORTS[i]), SORT_COL + i, s.sort == SORTS[i])) }
+    out.push(extra(1, "", 0, false))
+    out.push(extra(1, t(s, "Ascending", "Rosnąco"), ASCENDING, !s.desc))
+    out.push(extra(1, t(s, "Descending", "Malejąco"), DESCENDING, s.desc))
+    out.push(extra(0, t(s, "Group by", "Grupuj według"), 0, false))
+    for i in 0..SORTS.len() { out.push(extra(1, title(s, SORTS[i]), GROUP_COL + i, s.group == SORTS[i])) }
+    out.push(extra(1, t(s, "(None)", "(Brak)"), GROUP_NONE, s.group == 0))
+    out.push(extra(0, t(s, "Refresh", "Odśwież"), REFRESH, false))
+    out.push(extra(0, "", 0, false))
+    out.push(winda.shell.Extra { depth: 0, text: t(s, "Paste", "Wklej"), id: PASTE, on: false, gray: !can_paste(s) })
+    out.push(extra(0, "", 0, false))
+    out
+}
+
+priv fn extra(depth: u64, move text: str, id: u64, on: bool) -> winda.shell.Extra { winda.shell.Extra { depth, text, id, on, gray: false } }
+
+/// The open folder and then the selection, each owned by the caller, for the classic menu.
+pub fn menu_items(s: State) -> Vec<u64> needs { std.Unsafe, Os } {
+    let out: Vec<u64> = []
+    let all: Vec<u64> = [s.folder]
+    for i in selected_items(s) { all.push(i) }
+    for i in all { out.push(winda.sys.cast(i, "43826d1e-e718-42ee-bc55-a1e261c37bfe") ?? 0) }
+    out
+}
+
+priv fn new_window(place: str) needs { std.Unsafe, Os } { open_window(place, "") }
+
+priv fn open_window(place: str, more: str) needs { std.Unsafe, Os } {
+    let b = winda.sys.Api.calloc(1024, 2)
+    let _ = winda.sys.Api.module_path(0, b, 1024)
+    launch(winda.sys.text(b), "\"$place\"$more")
+    winda.sys.Api.free(b)
+}
+
+priv fn open_selected(mut s: State) needs { std.Unsafe, Os } {
+    let sel = selected(s)
+    if sel.len() == 0 { return }
+    let first = s.items[sel[0]].item
+    if sel.len() == 1 && winda.shell.attributes(first, winda.shell.IS_FOLDER) != 0 {
+        let p = winda.shell.full_name(first)
+        // A folder opened from a short place, or from the home page, keeps the short form.
+        if is_short(s.tabs[s.cur].place) || mode(s) == HOME_PAGE { p = short(mut s, p) }
+        go(mut s, p)
+    } else { verb(s, "") }
+}
+
+priv fn select_name(mut s: State, name: str) needs { std.Unsafe, Os } {
+    for i in 0..s.items.len() { if s.items[i].name == name { select(mut s, [i]); status(s); return } }
+}
+
+/// Reads the folder again, keeping the selection.
+priv fn reload(mut s: State) needs { std.Unsafe, Os } {
+    if s.query != "" { return }
+    let .Some(items) = (try winda.shell.list(s.folder)).ok() else {
+        // The folder is gone. File Explorer goes to its parent.
+        if s.crumbs.len() > 1 { act(mut s, UP) }
+        return
+    }
+    let keep: Vec<str> = if s.select_new.len() > 0 { std.mem.take(mut s.select_new) } else { [s.items[i].name.clone() for i in selected(s)] }
+    take_items(mut s, move items)
+    order(mut s)
+    fill_list(mut s, false)
+    select(mut s, [i for i in 0..s.items.len() if keep.contains(s.items[i].name)])
+    status(s)
+}
+
+/// Creates an item, then starts renaming it.
+priv fn create(mut s: State, name: str, folder: bool) needs { std.Unsafe, Os } {
+    let before: Vec<str> = [e.name.clone() for e in s.items]
+    let _ = winda.shell.create(s.folder, name, folder, s.hwnd) ?? ()
+    rename_new(mut s, before)
+}
+
+priv fn create_from_menu(mut s: State, i: u64) needs { std.Unsafe, Os } {
+    if i >= s.new_ids.len() { return }
+    let before: Vec<str> = [e.name.clone() for e in s.items]
+    let _ = winda.shell.new_run(s.new_menu, s.new_ids[i], s.hwnd) ?? ()
+    rename_new(mut s, before)
+}
+
+/// Starts renaming the item that is in the folder but not in `before`.
+priv fn rename_new(mut s: State, before: Vec<str>) needs { std.Unsafe, Os } {
+    reload(mut s)
+    for i in 0..s.items.len() {
+        if !before.contains(s.items[i].name) { select(mut s, [i]); winda.ui.call(s.root, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT); rename_start(mut s); return }
+    }
+}
+
+// Rename in place
+
+/// The row of a recent file: the lists of the Home page skip items, so its position is counted from the shown ones.
+priv fn home_root(s: State, i: u64) -> u64 needs { std.Unsafe, Os } {
+    let v = winda.ui.items(s.home_files)
+    let r: u64 = 0
+    for k in 0..winda.ui.count(v) {
+        let b = winda.ui.at(v, k)
+        if (winda.ui.unbox_index(b) ?? 0xFFFFFFFF) == i { r = row_root(s, k) }
+        winda.sys.release(b)
+    }
+    winda.sys.release(v)
+    r
+}
+
+/// The name on screen, with or without its extension.
+priv fn shown_name(s: State, i: u64) -> str needs { std.Unsafe, Os } {
+    if s.endings || s.items[i].folder || mode(s) == DRIVES { s.items[i].name.clone() } else { stem_of(s.items[i].name).clone() }
+}
+
+priv fn item_root(s: State, i: u64) -> u64 needs { std.Unsafe, Os } { if mode(s) == HOME_PAGE { home_root(s, i) } else { row_root(s, row_of(s, i)) } }
+
+priv fn row_root(s: State, i: u64) -> u64 needs { std.Unsafe, Os } {
+    let map = winda.sys.cast(view_el(s), winda.api.ITEM_CONTAINER_MAPPING) ?? 0
+    let c = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_CONTAINER_FROM_INDEX, i) ?? 0
+    winda.sys.release(map)
+    if c == 0 { return 0 }
+    let r = winda.ui.get(c, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
+    winda.sys.release(c)
+    r
+}
+
+priv fn rename_start(mut s: State) needs { std.Unsafe, Os } {
+    let sel = selected(s)
+    if sel.len() != 1 || s.rename_at is .Some(_) { return }
+    let i = sel[0]
+    let r = item_root(s, i)
+    if r == 0 { return }
+    let name = winda.shell.edit_name(s.items[i].item)
+    let b = winda.ui.load("<TextBox TextWrapping=\"Wrap\" FontFamily=\"Segoe UI\" BorderThickness=\"1\" FontSize=\"12\" MinHeight=\"0\" MinWidth=\"0\" Padding=\"2,1\" Height=\"21\" CornerRadius=\"0\" VerticalAlignment=\"Center\"/>") ?? 0
+    winda.ui.set_s(b, winda.api.TEXT_BOX, winda.api.TEXT_BOX_PUT_TEXT, name)
+    let label = winda.ui.child(r, 1)
+    if mode(s) == DETAILS { winda.ui.width(b, s.cols[0].w - 38.0) }
+    winda.ui.show(label, false)
+    let kids = winda.ui.get(r, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    let e = winda.sys.cast(b, winda.api.UI_ELEMENT) ?? 0
+    winda.ui.insert(kids, 1, e)
+    s.rename_at = .Some(i)
+    s.rename_box = b
+    winda.ui.call(s.root, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+    let _ = winda.ui.focus(b)
+    // File Explorer selects the name without its extension.
+    let stem = if s.items[i].folder { utf16_len(name) } else { utf16_len(stem_of(name)) }
+    let tb = winda.sys.cast(b, winda.api.TEXT_BOX) ?? 0
+    let _ = winda.sys.Com.c3(winda.sys.slot(tb, winda.api.TEXT_BOX_SELECT), tb, 0, stem)
+    on(s, b, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_ADD_KEY_DOWN, EV_RENAME_KEY, 0)
+    on(s, b, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_ADD_LOST_FOCUS, EV_RENAME_LEFT, 0)
+    for p in [tb, e, kids, label, r] { winda.sys.release(p) }
+}
+
+priv fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 0xFFFF { 2 } else { 1 } }
+    n
+}
+
+/// A file name without its extension.
+pub fn stem_of(name: str) -> str {
+    let i = name.len()
+    while i > 1 { i -= 1; if name.byte(i) == '.' { return name[0..i] } }
+    name.clone()
+}
+
+test "the stem stops at the last dot" {
+    assert stem_of("a.tar.gz") == "a.tar"
+    assert stem_of("notes") == "notes"
+    assert stem_of(".gitignore") == ".gitignore"
+}
+
+priv fn rename_key(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let k = pressed(args)
+    if k == 13 { handled(args); rename_done(mut s, true) } else if k == 27 { handled(args); rename_done(mut s, false) }
+}
+
+priv fn rename_done(mut s: State, commit: bool) needs { std.Unsafe, Os } {
+    let .Some(i) = s.rename_at else { return }
+    s.rename_at = .None
+    let name = winda.ui.get_s(s.rename_box, winda.api.TEXT_BOX, winda.api.TEXT_BOX_GET_TEXT).trim()
+    let r = item_root(s, i)
+    if r != 0 {
+        let kids = winda.ui.get(r, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+        winda.ui.remove(kids, 1)
+        let label = winda.ui.child(r, 1)
+        winda.ui.show(label, true)
+        for p in [label, kids, r] { winda.sys.release(p) }
+    }
+    winda.sys.release(s.rename_box)
+    s.rename_box = 0
+    let _ = focus_list(s)
+    if !commit || i >= s.items.len() || name == "" || name == winda.shell.edit_name(s.items[i].item) { return }
+    let _ = winda.shell.rename(s.items[i].item, name, s.hwnd) ?? ()
+    s.select_new = [name]
+    reload(mut s)
+}
+
+// Keyboard
+
+priv fn down(vk: i32) -> bool needs { std.Unsafe, Os } { winda.sys.Api.key_state(vk) < 0 }
+
+priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let k = pressed(args)
+    let ctrl = down(17)
+    let shift = down(16)
+    let alt = down(18)
+    let src = winda.ui.get(args, winda.api.ROUTED_EVENT_ARGS, winda.api.ROUTED_EVENT_ARGS_GET_ORIGINAL_SOURCE)
+    let box = winda.sys.cast(src, winda.api.TEXT_BOX) ?? 0
+    let typing = box != 0
+    winda.sys.release(box)
+    winda.sys.release(src)
+    let a: u64 = if ctrl && k == 'T' { NEW_TAB } else if ctrl && k == 'W' { CLOSE_TAB } else if (ctrl && k == 'L') || (alt && k == 'D') || k == 115 && !alt { EDIT_ADDRESS }
+        else if alt && k == 37 { BACK } else if alt && k == 39 { FORWARD } else if alt && k == 38 { UP } else if alt && shift && k == 'P' { DETAILS_PANE } else if alt && k == 'P' { PREVIEW_PANE } else if k == 116 { REFRESH }
+        else if typing { 0 } else if alt && k == 13 { PROPERTIES } else if k == 13 { if ctrl { OPEN_TAB } else { OPEN } } else if k == 8 { BACK } else if k == 113 { RENAME } else if k == 46 { DELETE }
+        else if ctrl && shift && k == 'N' { NEW_FOLDER } else if ctrl && shift && k == 'C' { COPY_PATH } else if ctrl && k == 'C' { COPY } else if ctrl && k == 'X' { CUT } else if ctrl && k == 'V' { PASTE } else if ctrl && k == 'Z' { UNDO } else if ctrl && k == 'Y' { REDO } else if ctrl && k == 'A' { SELECT_ALL }
+        else if shift && k == 121 { CLASSIC } else { 0 }
+    if a != 0 { handled(args); act(mut s, a); return }
+    if !typing && k == 93 { handled(args); context(mut s, 0); return }
+    // With nothing selected, an arrow key first selects the item that has the keyboard.
+    if !typing && !ctrl && !alt && k >= 37 && k <= 40 && s.items.len() > 0 && in_files(s, args) && selected(s).len() == 0 {
+        handled(args)
+        select(mut s, [0])
+        selection_changed(mut s)
+        return
+    }
+    if ctrl && k == 'N' { handled(args); new_window(s.tabs[s.cur].place); return }
+    if (ctrl && (k == 'F' || k == 'E')) || k == 114 { handled(args); let _ = winda.ui.focus(el(s, "Search")); return }
+    if ctrl && k == 9 {
+        handled(args)
+        let n = s.tabs.len()
+        let to = if shift { (s.cur + n - 1) % n } else { (s.cur + 1) % n }
+        if to == s.cur { return }
+        winda.ui.set(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_PUT_SELECTED_INDEX, to)
+        tab_changed(mut s)
+        return
+    }
+    if !typing && !ctrl && !alt && ((k >= '0' && k <= '9') || (k >= 'A' && k <= 'Z')) { handled(args); jump(mut s, k) }
+}
+
+/// Whether the event came from a row or tile.
+priv fn in_files(s: State, args: u64) -> bool needs { std.Unsafe, Os } {
+    let src = winda.ui.get(args, winda.api.ROUTED_EVENT_ARGS, winda.api.ROUTED_EVENT_ARGS_GET_ORIGINAL_SOURCE)
+    let found = false
+    for v in views(s) {
+        for c in cells(s, v, s.root) {
+            let e = winda.sys.cast(src, winda.api.UI_ELEMENT) ?? 0
+            let x = winda.sys.cast(c.el, winda.api.UI_ELEMENT) ?? 0
+            found = found || same(e, x)
+            winda.sys.release(e)
+            winda.sys.release(x)
+            winda.sys.release(c.el)
+        }
+    }
+    winda.sys.release(src)
+    found
+}
+
+/// Selects the next item whose name starts with the typed letter.
+priv fn jump(mut s: State, k: u64) needs { std.Unsafe, Os } {
+    let n = s.items.len()
+    let sel = selected(s)
+    let from = if sel.len() == 0 { 0 } else { sel[0] + 1 }
+    for i in 0..n {
+        let at = (from + i) % n
+        let name = s.items[at].name
+        if name.len() == 0 { continue }
+        let c = name.byte(0).to_u64()
+        if c == k || (c >= 'a' && c <= 'z' && c - 32 == k) { select(mut s, [at]); selection_changed(mut s); s.focus = true; return }
+    }
+}
+
+// Background work, a little on every tick
+
+priv fn watch(mut s: State) needs { std.Unsafe, Os } {
+    if s.watch != 0 { let _ = winda.sys.Api.watch_close(s.watch) }
+    s.watch = 0
+    let path = winda.shell.path(s.folder)
+    if path == "" { return }
+    let w = winda.sys.wide(path)
+    // Names, sizes, attributes and write times.
+    let h = winda.sys.Api.watch_open(w, 0, 0x1F)
+    winda.sys.Api.free(w)
+    if h != 0xFFFFFFFFFFFFFFFF { s.watch = h }
+}
+
+priv fn tick(mut s: State) needs { std.Unsafe, Os } {
+    if s.classic > 1 { s.classic -= 1 }
+    follow(mut s)
+    if s.await_tiles > 0 {
+        s.await_tiles -= 1
+        let panel = winda.ui.get(s.tiles, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
+        if panel != 0 {
+            let kids = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+            if winda.ui.count(kids) >= s.items.len() { s.await_tiles = 0; s.redraw = true }
+            winda.sys.release(kids)
+            winda.sys.release(panel)
+        }
+    }
+    if s.redraw { s.redraw = false; refill(mut s) } else if s.focus { s.focus = s.rename_at is .None && !focus_list(s) }
+    // After the refill above, so that the rows it makes are filled on the next tick, when they exist.
+    if s.next != "" { let p = std.mem.take(mut s.next); go_now(mut s, p); let n = std.mem.take(mut s.next_pick); if n != "" { select_name(mut s, n); } }
+    if s.search_todo.len() > 0 { search_step(mut s); return }
+    if s.watch != 0 && winda.sys.Api.wait(s.watch, 0) == 0 {
+        let _ = winda.sys.Api.watch_next(s.watch)
+        s.dirty = 5
+    }
+    // Waits 200 ms after the last change, so a long copy does not reload the list on every file.
+    if s.dirty > 0 && s.rename_at is .None { s.dirty -= 1; if s.dirty == 0 { reload(mut s) } }
+    if s.view_in > 0 { s.view_in -= 1; if s.view_in == 0 { start_view(mut s) } }
+    if s.viewer.com != 0 {
+        let at = pane_place(s)
+        if at != s.view_at { s.view_at = at; winda.shell.view_move(s.viewer, at) }
+    }
+    if (try s.thumbs.pop()).ok() is .Some(i) { thumbnail(mut s, i) }
+}
+
+priv fn thumbnail(mut s: State, i: u64) needs { std.Unsafe, Os } {
+    if i >= s.items.len() || mode(s) == DETAILS { return }
+    let r = item_root(s, i)
+    if r == 0 { return }
+    let img = winda.ui.child(r, 0)
+    let px = ((if mode(s) == HOME_PAGE { 24.0 } else { tile_px(mode(s)) }) * s.scale).to_u32()
+    if (if mode(s) == HOME_PAGE || s.items[i].folder { winda.shell.picture(s.items[i].item, px, false) } else { winda.shell.thumbnail(s.items[i].item, px) }) is .Some(p) {
+        let src = winda.ui.image_source(p)
+        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, src)
+        winda.sys.release(src)
+    }
+    winda.sys.release(img)
+    winda.sys.release(r)
+}
+
+/// Opens the preview (1) or the details (2) at the side; 0 closes it.
+priv fn set_pane(mut s: State, p: u64) needs { std.Unsafe, Os } {
+    s.pane = p
+    if p != 0 { s.pane_last = p }
+    let label = winda.ui.load(winda.view.pane_label(s.pane_last == 2, s.pl, s.dark)) ?? 0
+    winda.ui.set(el(s, "Preview"), winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_PUT_CONTENT, label)
+    winda.sys.release(label)
+    winda.ui.width(el(s, "Preview"), if s.pane_last == 2 { 102.0 } else { 93.0 })
+    winda.ui.show(el(s, "Pane"), p == 1)
+    winda.ui.show(el(s, "Info"), p == 2)
+    if p != 0 { fill_pane(mut s) } else { end_view(mut s) }
+}
+
+priv fn put_picture(s: State, name: str, item: u64, px: f64, icon_only: bool) needs { std.Unsafe, Os } {
+    if winda.shell.picture(item, (px * s.scale).to_u32(), icon_only) is .Some(p) {
+        let src = winda.ui.image_source(p)
+        winda.ui.set(el(s, name), winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, src)
+        winda.sys.release(src)
+    }
+}
+
+/// Where the preview pane is in the window, in physical pixels.
+priv fn pane_place(s: State) -> winda.shell.Place needs { std.Unsafe, Os } {
+    let body = winda.sys.cast(el(s, "PaneBody"), winda.api.UI_ELEMENT) ?? 0
+    let t = winda.sys.get1(body, winda.api.UI_ELEMENT_TRANSFORM_TO_VISUAL, 0) ?? 0
+    let at = pair(winda.sys.get1(t, winda.api.GENERAL_TRANSFORM_TRANSFORM_POINT, 0) ?? 0)
+    let size = pair(winda.ui.get(body, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_GET_ACTUAL_SIZE))
+    winda.sys.release(t)
+    winda.sys.release(body)
+    winda.shell.Place { x: (at.0 * s.scale).to_i32(), y: (at.1 * s.scale).to_i32(), w: (size.0 * s.scale).to_i32(), h: (size.1 * s.scale).to_i32() }
+}
+
+priv fn end_view(mut s: State) needs { std.Unsafe, Os } {
+    let v = s.viewer
+    s.viewer = winda.shell.Viewer {}
+    s.view_in = 0
+    winda.shell.view_end(v)
+}
+
+/// Opens the preview of the selected file: its handler, else its thumbnail, else a line that says there is none.
+priv fn start_view(mut s: State) needs { std.Unsafe, Os } {
+    let sel = selected(s)
+    if s.pane != 1 || sel.len() != 1 { return }
+    let item = s.items[sel[0]].item
+    let at = pane_place(s)
+    s.view_at = at
+    if winda.shell.view(item, winda.shell.path(item), s.hwnd, at) is .Some(v) { s.viewer = v; return }
+    let p = winda.shell.picture_as(item, (512.0 * s.scale).to_u32(), 8)
+    winda.ui.show(el(s, "PreviewImage"), p.is_some())
+    winda.ui.show(el(s, "PreviewText"), p.is_none())
+    winda.ui.text(el(s, "PreviewText"), t(s, "No preview available.", "Podgląd jest niedostępny."))
+    if p is .Some(q) {
+        let src = winda.ui.image_source(q)
+        winda.ui.set(el(s, "PreviewImage"), winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, src)
+        winda.sys.release(src)
+    }
+}
+
+priv fn fill_pane(mut s: State) needs { std.Unsafe, Os } {
+    let sel = selected(s)
+    let one = sel.len() == 1
+    end_view(mut s)
+    if s.pane == 1 {
+        let file = one && !s.items[sel[0]].folder
+        winda.ui.show(el(s, "PreviewImage"), false)
+        winda.ui.show(el(s, "PreviewText"), !file)
+        winda.ui.text(el(s, "PreviewText"), t(s, "Select a file to preview.", "Wybierz plik do podglądu."))
+        // Starting a handler is slow, so the selection has to rest first.
+        s.view_in = if file { 5 } else { 0 }
+        return
+    }
+    let item = if one { s.items[sel[0]].item } else { s.folder }
+    winda.ui.show(el(s, "InfoIcon"), one)
+    winda.ui.show(el(s, "InfoFile"), one)
+    winda.ui.show(el(s, "InfoHint"), !one)
+    let big = if one && !s.items[sel[0]].folder { 220.0 } else { 96.0 }
+    height(el(s, "InfoImage"), big)
+    put_picture(s, "InfoImage", item, big, false)
+    if !one {
+        let n = if sel.len() > 1 { sel.len() } else { s.items.len() }
+        let count = if s.pl { "$n ${plural(n, "element", "elementy", "elementów")}" } else { "$n ${if n == 1 { "item" } else { "items" }}" }
+        winda.ui.text(el(s, "InfoName"), if sel.len() > 1 { count } else { "${winda.shell.display_name(s.folder)} ($count)" })
+        winda.ui.text(el(s, "InfoHintText"), t(s, "Select a single file to get more information and share your cloud content.", "Wybierz jeden plik, aby uzyskać więcej informacji i udostępnić zawartość w chmurze."))
+        return
+    }
+    put_picture(s, "InfoIcon", item, 24.0, true)
+    let e = sel[0]
+    winda.ui.text(el(s, "InfoName"), s.items[e].name)
+    let lines: Vec<(str, str)> = [(title(s, winda.shell.COL_TYPE), s.items[e].type_name.clone())]
+    if !s.items[e].folder { lines.push((title(s, winda.shell.COL_SIZE), bytes(s.items[e].size, s.pl))) }
+    lines.push((t(s, "File location", "Lokalizacja pliku"), winda.shell.path(s.folder)))
+    lines.push((title(s, winda.shell.COL_DATE), winda.shell.shown(item, winda.shell.COL_DATE)))
+    let dims = winda.shell.shown(item, winda.shell.COL_DIMENSIONS)
+    if dims != "" { lines.push((t(s, "Dimensions", "Wymiary"), dims)) }
+    let kids = winda.ui.get(el(s, "InfoRows"), winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.clear(kids)
+    for l in lines {
+        let r = winda.ui.load(winda.view.info_row(l.0, l.1, s.dark)) ?? 0
+        let u = winda.sys.cast(r, winda.api.UI_ELEMENT) ?? 0
+        winda.ui.append(kids, u)
+        winda.sys.release(u)
+        winda.sys.release(r)
+    }
+    winda.sys.release(kids)
+}
+
+// Box selection and drops
+
+/// A visible row or tile and its place inside another element. `el` is owned.
+struct Cell { item: u64, el: u64, x: f64, y: f64, w: f64, h: f64 }
+
+/// The two halves of a WinRT point or size.
+priv fn pair(v: u64) -> (f64, f64) needs { std.Unsafe, Os } {
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w64(c, v)
+    let r = (std.ffi.MutPtr.from_raw<f32>(c).read().to_f64(), std.ffi.MutPtr.from_raw<f32>(c + 4).read().to_f64())
+    winda.sys.Api.free(c)
+    r
+}
+
+priv fn cells(s: State, list: u64, base: u64) -> Vec<Cell> needs { std.Unsafe, Os } {
+    let out: Vec<Cell> = []
+    let panel = winda.ui.get(list, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
+    if panel == 0 { return out }
+    let kids = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    let map = winda.sys.cast(list, winda.api.ITEM_CONTAINER_MAPPING) ?? 0
+    let to = winda.sys.cast(base, winda.api.UI_ELEMENT) ?? 0
+    for i in 0..winda.ui.count(kids) {
+        let c = winda.ui.at(kids, i)
+        let d = winda.sys.cast(c, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
+        let b = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_ITEM_FROM_CONTAINER, d) ?? 0
+        let n = winda.ui.unbox_index(b) ?? HEAD
+        let t = winda.sys.get1(c, winda.api.UI_ELEMENT_TRANSFORM_TO_VISUAL, to) ?? 0
+        if b != 0 && t != 0 {
+            let at = pair(winda.sys.get1(t, winda.api.GENERAL_TRANSFORM_TRANSFORM_POINT, 0) ?? 0)
+            let size = pair(winda.ui.get(c, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_GET_ACTUAL_SIZE))
+            out.push(Cell { item: if same(list, s.nav_el) { n } else { item_at(s, n) }, el: c, x: at.0, y: at.1, w: size.0, h: size.1 })
+        } else { winda.sys.release(c) }
+        winda.sys.release(t)
+        winda.sys.release(b)
+        winda.sys.release(d)
+    }
+    winda.sys.release(to)
+    winda.sys.release(map)
+    winda.sys.release(kids)
+    winda.sys.release(panel)
+    out
+}
+
+/// The pointer inside the file area, and whether the left button is down.
+priv fn pointer(s: State, args: u64) -> (f64, f64, bool) needs { std.Unsafe, Os } {
+    let files = winda.sys.cast(el(s, "Files"), winda.api.UI_ELEMENT) ?? 0
+    let a = winda.sys.cast(args, winda.api.POINTER_ROUTED_EVENT_ARGS) ?? 0
+    let p = if a == 0 { 0 } else { winda.sys.get1(a, winda.api.POINTER_ROUTED_EVENT_ARGS_GET_CURRENT_POINT, files) ?? 0 }
+    let at = pair(winda.ui.get(p, winda.api.POINTER_POINT, winda.api.POINTER_POINT_GET_POSITION))
+    let props = winda.ui.get(p, winda.api.POINTER_POINT, winda.api.POINTER_POINT_GET_PROPERTIES)
+    let left = winda.ui.get(props, winda.api.POINTER_POINT_PROPERTIES, winda.api.POINTER_POINT_PROPERTIES_GET_IS_LEFT_BUTTON_PRESSED) & 0xFF != 0
+    winda.sys.release(props)
+    winda.sys.release(p)
+    winda.sys.release(a)
+    winda.sys.release(files)
+    (at.0, at.1, left)
+}
+
+/// A press beside the items starts a box. Ctrl keeps what is selected.
+priv fn box_start(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    if hit(s, args).is_some() { return }
+    let p = pointer(s, args)
+    if !p.2 { return }
+    s.box_keep = if down(17) { selected(s) } else { [] }
+    if !down(17) { select(mut s, []); selection_changed(mut s) }
+    let _ = focus_list(s)
+    s.box_on = true
+    s.box_x = p.0
+    s.box_y = p.1
+    let a = winda.ui.get(args, winda.api.POINTER_ROUTED_EVENT_ARGS, winda.api.POINTER_ROUTED_EVENT_ARGS_GET_POINTER)
+    let files = winda.sys.cast(el(s, "Files"), winda.api.UI_ELEMENT) ?? 0
+    let _ = winda.sys.get1(files, winda.api.UI_ELEMENT_CAPTURE_POINTER, a) ?? 0
+    winda.sys.release(files)
+    winda.sys.release(a)
+}
+
+priv fn box_move(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    if !s.box_on { grab(mut s, args); return }
+    let p = pointer(s, args)
+    box_to(mut s, p.0, p.1)
+}
+
+/// Starts the shell's drag once a file is pulled 4 pixels away, so other programs get real files.
+/// The lists do not start it themselves, which keeps WinUI's own drag out of the way.
+priv fn grab(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    if s.own_drag || s.rename_box != 0 { return }
+    let p = pointer(s, args)
+    if !down(1) && !down(2) {
+        s.grab = 0
+        s.grab_file = hit(s, args).is_some()
+        s.grab_x = p.0
+        s.grab_y = p.1
+        return
+    }
+    if s.grab == 2 { return }
+    let dx = p.0 - s.grab_x
+    let dy = p.1 - s.grab_y
+    if dx * dx < 16.0 && dy * dy < 16.0 { return }
+    s.grab = 2
+    if !s.grab_file { return }
+    // A fast pull is over another row by its first event, so the file is the one under the place of the press.
+    let n = HEAD
+    for list in views(s) {
+        for c in cells(s, list, el(s, "Files")) {
+            if s.grab_x >= c.x && s.grab_x < c.x + c.w && s.grab_y >= c.y && s.grab_y < c.y + c.h { n = c.item }
+            winda.sys.release(c.el)
+        }
+    }
+    if n >= s.items.len() { return }
+    // A file dragged without a click first is not selected yet. File Explorer selects it.
+    if !selected(s).contains(n) { select(mut s, [n]); selection_changed(mut s) }
+    if s.drag == 0 { s.drag = winda.shell.data_of(selected_items(s)) ?? 0 }
+}
+
+/// Stretches the box to a point and selects what it touches.
+priv fn box_to(mut s: State, px: f64, py: f64) needs { std.Unsafe, Os } {
+    let x = std.num.max(std.num.min(px, s.box_x), 0.0)
+    let y = std.num.max(std.num.min(py, s.box_y), 0.0)
+    let r = std.num.max(px, s.box_x)
+    let b = std.num.max(py, s.box_y)
+    let m = winda.sys.Api.calloc(4, 8)
+    std.ffi.MutPtr.from_raw<f64>(m).write(x)
+    std.ffi.MutPtr.from_raw<f64>(m + 8).write(y)
+    winda.ui.set(el(s, "Box"), winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_MARGIN, m)
+    winda.sys.Api.free(m)
+    winda.ui.width(el(s, "Box"), r - x)
+    height(el(s, "Box"), b - y)
+    winda.ui.show(el(s, "Box"), true)
+    for list in views(s) {
+        for c in cells(s, list, el(s, "Files")) {
+            if c.item < s.items.len() {
+                let in_box = c.x < r && c.x + c.w > x && c.y < b && c.y + c.h > y
+                winda.ui.set(c.el, winda.api.SELECTOR_ITEM, winda.api.SELECTOR_ITEM_PUT_IS_SELECTED, if in_box != s.box_keep.contains(c.item) { 1 } else { 0 })
+            }
+            winda.sys.release(c.el)
+        }
+    }
+    selection_changed(mut s)
+}
+
+/// What a drop at a screen point goes to: a folder or program in the list, a folder of the navigation pane, or the open folder.
+/// The item is owned by the caller. The number tells two places apart.
+/// Our own files dropped where they already are go nowhere, unless a key or the right button asks for a copy, a link or the menu.
+pub fn drop_place(mut s: State, at: u64, keys: u64) -> (u64, u64) needs { std.Unsafe, Os } {
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w64(c, at)
+    let _ = winda.sys.Api.to_client(s.hwnd, c)
+    let px = std.ffi.MutPtr.from_raw<i32>(c).read().to_f64() / s.scale
+    let py = std.ffi.MutPtr.from_raw<i32>(c + 4).read().to_f64() / s.scale
+    winda.sys.Api.free(c)
+    let found: u64 = 0
+    let key: u64 = 0
+    let row: u64 = 0
+    let lists = views(s)
+    lists.push(s.nav_el)
+    for list in lists {
+        let nav = same(list, s.nav_el)
+        for v in cells(s, list, s.root) {
+            let over = px >= v.x && px < v.x + v.w && py >= v.y && py < v.y + v.h
+            if over && nav && v.item < s.nav.len() && !s.nav[v.item].line { found = s.nav[v.item].item; key = 0x200000 + v.item; row = v.el }
+            if over && !nav && v.item < s.items.len() && (s.items[v.item].folder || std.text.lower(s.items[v.item].name).ends_with(".exe")) { found = s.items[v.item].item; key = 1 + v.item; row = v.el }
+            if row != v.el { winda.sys.release(v.el) }
+        }
+    }
+    drop_mark(mut s, row)
+    // MK_RBUTTON, MK_SHIFT, MK_CONTROL and MK_ALT
+    if s.own_drag && keys & 0x2E == 0 && (key == 0 || (key < 0x200000 && selected(s).contains(key - 1))) { return (0, 0x400000) }
+    let item = if found == 0 { s.folder } else { found }
+    (winda.sys.cast(item, "43826d1e-e718-42ee-bc55-a1e261c37bfe") ?? 0, key)
+}
+
+/// Marks the row that a drop would go to, and takes over its element.
+priv fn drop_mark(mut s: State, row: u64) needs { std.Unsafe, Os } {
+    for p in [(s.drop_row, "Transparent"), (row, if s.dark { "#4D4D4D" } else { "#33058CFF" })] {
+        if p.0 == 0 { continue }
+        let c = winda.ui.load("<SolidColorBrush Color=\"${p.1}\"/>") ?? 0
+        let br = winda.sys.cast(c, "2de3cb83-1329-5679-88f8-c822bc5442cb") ?? 0
+        winda.ui.set(p.0, winda.api.CONTROL, winda.api.CONTROL_PUT_BACKGROUND, br)
+        winda.sys.release(br)
+        winda.sys.release(c)
+    }
+    winda.sys.release(s.drop_row)
+    s.drop_row = row
+}
+
+// Search
+
+priv fn drop_search(mut s: State) needs { std.Unsafe, Os } {
+    for f in s.search_todo { winda.sys.release(f) }
+    s.search_todo = []
+}
+
+priv fn search(mut s: State) needs { std.Unsafe, Os } {
+    let q = winda.ui.get_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_GET_TEXT).trim()
+    let here = s.tabs[s.cur].place.clone()
+    if q == "" { let _ = show_place(mut s, here); return }
+    drop_search(mut s)
+    s.query = std.text.lower(q)
+    take_items(mut s, [])
+    s.search_todo = [winda.shell.open(here) ?? 0]
+    fill_list(mut s, true)
+}
+
+/// Searches folders for up to about 30 ms, then lets the window draw.
+priv fn search_step(mut s: State) needs { std.Unsafe, Os } {
+    let start = std.perf.now_ns()
+    let found = false
+    while std.perf.now_ns() - start < 30_000_000 {
+        let .Some(f) = (try s.search_todo.pop()).ok() else { break }
+        if f == 0 { continue }
+        let inside = (try winda.shell.list(f)).ok() ?? []
+        for e in inside {
+            let hit = std.text.lower(e.name).contains(s.query)
+            if e.folder && !e.hidden { s.search_todo.push(winda.shell.open(winda.shell.full_name(e.item)) ?? 0) }
+            if hit && (!e.hidden || s.hidden) {
+                let x = winda.shell.Entry { item: e.item, name: e.name.clone(), folder: e.folder, hidden: e.hidden }
+                winda.shell.fill(mut x)
+                s.items.push(x)
+                found = true
+            } else { winda.sys.release(e.item) }
+        }
+        winda.sys.release(f)
+    }
+    if found || s.search_todo.len() == 0 { fill_list(mut s, false) }
+}
+
+test "lower case covers Polish letters" { assert std.text.lower("ŻÓŁW Abc") == "żółw abc" }
+
+/// Tells the state its own handle, which its delegates carry.
+pub fn set_me(mut s: State, me: u64) { s.me = me }
