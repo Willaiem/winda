@@ -1,0 +1,100 @@
+/// The groups of File Explorer's "Group by": a rank that orders them, and their names.
+namespace winda.group
+
+pub struct Group { pub rank: u64, pub name: str }
+
+const DAY: u64 = 864_000_000_000
+
+/// Year and month of a day counted from 1601-01-01.
+pub fn month_of(day: u64) -> (u64, u64) {
+    // Days since 0000-03-01, in eras of 400 years.
+    let z = day + 584_694
+    let era = z / 146_097
+    let d = z % 146_097
+    let y = (d - d / 1460 + d / 36_524 - d / 146_096) / 365
+    let m = (5 * (d - (365 * y + y / 4 - y / 100)) + 2) / 153
+    let month = if m < 10 { m + 3 } else { m - 9 }
+    (y + era * 400 + (if month <= 2 { 1 } else { 0 }), month)
+}
+
+test "months are found from days" {
+    assert month_of(0) == (1601, 1)
+    assert month_of(58) == (1601, 2)
+    assert month_of(59) == (1601, 3)
+    assert month_of(364) == (1601, 12)
+    assert month_of(155_590) == (2026, 12)
+}
+
+/// A date against today, both local file times.
+pub fn by_date(time: u64, now: u64, pl: bool) -> Group {
+    if time == 0 { return unknown(pl) }
+    let day = time / DAY
+    let today = now / DAY
+    // 1601-01-01 was a Monday.
+    let week = today - today % 7
+    let m = month_of(day)
+    let n = month_of(today)
+    let months = n.0 * 12 + n.1
+    let its = m.0 * 12 + m.1
+    let r: u64 = if day > today { 9 } else if day == today { 8 } else if day + 1 == today { 7 } else if day >= week { 6 } else if day + 7 >= week { 5 } else if its == months { 4 } else if its + 1 == months { 3 } else if m.0 == n.0 { 2 } else { 1 }
+    let name = match r {
+        9 => winda.view.tr(pl, "Later", "Później")
+        8 => winda.view.tr(pl, "Today", "Dzisiaj")
+        7 => winda.view.tr(pl, "Yesterday", "Wczoraj")
+        6 => winda.view.tr(pl, "Earlier this week", "Wcześniej w tym tygodniu")
+        5 => winda.view.tr(pl, "Last week", "W ubiegłym tygodniu")
+        4 => winda.view.tr(pl, "Earlier this month", "Wcześniej w tym miesiącu")
+        3 => winda.view.tr(pl, "Last month", "W ubiegłym miesiącu")
+        2 => winda.view.tr(pl, "Earlier this year", "Wcześniej w tym roku")
+        _ => winda.view.tr(pl, "A long time ago", "Dawno temu")
+    }
+    Group { rank: r, name }
+}
+
+test "dates fall into groups" {
+    // 2026-12-29 is a Tuesday.
+    let now = 155_589 * DAY
+    assert by_date(now, now, false).name == "Today"
+    assert by_date(now - DAY, now, false).name == "Yesterday"
+    assert by_date(now - 2 * DAY, now, false).name == "Last week"
+    assert by_date(now - 20 * DAY, now, false).name == "Earlier this month"
+    assert by_date(now - 40 * DAY, now, false).name == "Last month"
+    assert by_date(now - 200 * DAY, now, false).name == "Earlier this year"
+    assert by_date(now - 400 * DAY, now, false).name == "A long time ago"
+}
+
+pub fn unknown(pl: bool) -> Group { Group { rank: 99, name: winda.view.tr(pl, "Unspecified", "Nieokreślone") } }
+
+pub fn by_size(size: u64, folder: bool, pl: bool) -> Group {
+    if folder { return unknown(pl) }
+    let kb: u64 = 1024
+    let mb = kb * 1024
+    let gb = mb * 1024
+    if size == 0 { Group { rank: 1, name: winda.view.tr(pl, "Empty (0 KB)", "Pusty (0 KB)") } }
+    else if size <= 16 * kb { Group { rank: 2, name: winda.view.tr(pl, "Tiny (0 – 16 KB)", "Bardzo mały (0–16 KB)") } }
+    else if size <= mb { Group { rank: 3, name: winda.view.tr(pl, "Small (16 KB – 1 MB)", "Mały (16 KB – 1 MB)") } }
+    else if size <= 128 * mb { Group { rank: 4, name: winda.view.tr(pl, "Medium (1 – 128 MB)", "Średni (1–128 MB)") } }
+    else if size <= gb { Group { rank: 5, name: winda.view.tr(pl, "Large (128 MB – 1 GB)", "Duży (128 MB – 1 GB)") } }
+    else if size <= 4 * gb { Group { rank: 6, name: winda.view.tr(pl, "Huge (1 – 4 GB)", "Bardzo duży (1–4 GB)") } }
+    else { Group { rank: 7, name: winda.view.tr(pl, "Gigantic (> 4 GB)", "Gigantyczny (>4 GB)") } }
+}
+
+pub fn by_name(name: str, pl: bool) -> Group {
+    let low = std.text.lower(name)
+    // Polish letters count as the letter they come from.
+    let first = low.clone()
+    for p in [("ą", "a"), ("ć", "c"), ("ę", "e"), ("ł", "l"), ("ń", "n"), ("ó", "o"), ("ś", "s"), ("ź", "z"), ("ż", "z")] { if low.starts_with(p.0) { first = p.1.clone() } }
+    let base: u8 = if first == "" { 0 } else { first.byte(0) }
+    if base >= '0' && base <= '9' { Group { rank: 1, name: "0 – 9" } }
+    else if base >= 'a' && base <= 'g' { Group { rank: 2, name: "A – G" } }
+    else if base >= 'h' && base <= 'm' { Group { rank: 3, name: "H – M" } }
+    else if base >= 'n' && base <= 'r' { Group { rank: 4, name: "N – R" } }
+    else if base >= 's' && base <= 'z' { Group { rank: 5, name: if pl { "S – Ż" } else { "S – Z" } } }
+    else { Group { rank: 6, name: winda.view.tr(pl, "Other", "Inne") } }
+}
+
+test "names fall into groups" {
+    assert by_name("Łódź", true).name == "H – M"
+    assert by_name("7z.exe", true).rank == 1
+    assert by_name("żaba", true).name == "S – Ż"
+}

@@ -1,0 +1,1232 @@
+/// Folders, file properties, icons and file commands, through the Windows shell.
+namespace winda.shell
+
+const ITEM: str = "43826d1e-e718-42ee-bc55-a1e261c37bfe"
+const ITEM2: str = "7e9fb0d3-919f-4307-ab2e-9b1860310c93"
+const ITEM_ENUM: str = "70629033-e363-4a28-a567-0db78006e6d7"
+const BY_ENUM: str = "94f60519-2850-4924-aa5a-d15e84868039"
+const BY_UI: str = "3981e225-f559-11d3-8e3a-00c04f6837d5"
+const BY_FOLDER: str = "3981e224-f559-11d3-8e3a-00c04f6837d5"
+const FOLDER: str = "000214e6-0000-0000-c000-000000000046"
+const MENU: str = "000214e4-0000-0000-c000-000000000046"
+const MENU3: str = "bcfce0a0-ec17-11d0-8d10-00a0c90f2719"
+const IMAGE_FACTORY: str = "bcc18b79-ba16-442f-80c4-8a59c30c463b"
+const FILE_OP: str = "947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8"
+const FILE_OP_CLASS: str = "3ad05575-8857-4850-9277-11b85bdb8e09"
+
+/// `SFGAO_*` bits.
+pub const IS_FOLDER: u32 = 0x20000000
+pub const IS_ARCHIVE: u32 = 0x00400000
+pub const IS_HIDDEN: u32 = 0x00080000
+
+/// The columns of the details view, as members of the `System` storage property set.
+pub const COL_NAME: u32 = 10
+pub const COL_SIZE: u32 = 12
+pub const COL_TYPE: u32 = 4
+pub const COL_DATE: u32 = 14
+pub const COL_ACCESSED: u32 = 16
+pub const COL_CREATED: u32 = 15
+pub const COL_TITLE: u32 = 1002
+pub const COL_AUTHORS: u32 = 1004
+pub const COL_TAGS: u32 = 1005
+pub const COL_DIMENSIONS: u32 = 2013
+pub const COL_ABOUT: u32 = 3003
+pub const COL_VERSION: u32 = 3004
+pub const COL_FROM: u32 = 4002
+pub const COL_DELETED: u32 = 4003
+pub const COL_LOCKED: u32 = 5002
+pub const COL_RATIO: u32 = 5004
+pub const COL_PACKED: u32 = 5006
+
+/// One file or folder. `item` is an owned `IShellItem2`.
+pub struct Entry {
+    pub item: u64
+    pub name: str
+    pub folder: bool
+    pub hidden: bool
+    pub size: u64 = 0
+    pub date: u64 = 0
+    pub type_name: str = ""
+    /// The text of the sorted column, when it is none of the above.
+    pub extra: str = ""
+}
+
+priv fn key(pid: u32) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let k = winda.sys.Api.calloc(1, 24)
+    // Numbers from 1000 are document properties, 2000 is the size of a picture, 3000 is what a program says about itself, 4000 is where a deleted item came from, 5000 is about files in a ZIP.
+    let g = winda.sys.guid(if pid >= 5000 { "e88dcce0-b7b3-11d1-a9f0-00aa0060fa31" } else if pid >= 4000 { "9b174b33-40ff-11d2-a27e-00c04fc30871" } else if pid >= 3000 { "0cef7d53-fa64-11d1-a203-0000f81fedee" } else if pid >= 2000 { "6444048f-4c8b-11d1-8b70-080036b11a03" } else if pid >= 1000 { "f29f85e0-4ff9-1068-ab91-08002b27b3d9" } else { "b725f130-47ef-101a-a5f1-02608c9eebac" })
+    winda.sys.w64(k, winda.sys.r64(g))
+    winda.sys.w64(k + 8, winda.sys.r64(g + 8))
+    winda.sys.w32(k + 16, pid % 1000)
+    winda.sys.Api.free(g)
+    k
+}
+
+/// The columns a saved view can name. Others are left out.
+const KNOWN_COLS: [u32; 17] = [COL_NAME, COL_SIZE, COL_TYPE, COL_DATE, COL_ACCESSED, COL_CREATED, COL_TITLE, COL_AUTHORS, COL_TAGS, COL_DIMENSIONS, COL_ABOUT, COL_VERSION, COL_FROM, COL_DELETED, COL_LOCKED, COL_RATIO, COL_PACKED]
+
+/// The column behind a PROPERTYKEY, or 0.
+priv fn col_at(p: u64) -> u32 needs { std.Unsafe, winda.sys.Api } {
+    for c in KNOWN_COLS {
+        let k = key(c)
+        let same = winda.sys.r64(k) == winda.sys.r64(p) && winda.sys.r64(k + 8) == winda.sys.r64(p + 8) && winda.sys.r32(k + 16) == winda.sys.r32(p + 16)
+        winda.sys.Api.free(k)
+        if same { return c }
+    }
+    0
+}
+
+/// The view that File Explorer saved for a folder. `mode` is a FOLDERLOGICALVIEWMODE: 1 details, 2 tiles, 3 icons, 4 list, 5 content.
+pub struct SavedView { pub mode: u32, pub icon: u32, pub sort: u32, pub desc: bool, pub group: u32, pub group_desc: bool, pub cols: Vec<(u32, u32)> }
+
+/// Reads the saved view of a folder. It never writes one.
+pub fn saved_view(folder: u64) -> Option<SavedView> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let cell = winda.sys.Api.calloc(2, 8)
+    defer winda.sys.Api.free(cell)
+    if winda.sys.Api.id_of(folder, cell) < 0 { return .None }
+    let id = winda.sys.r64(cell)
+    // The general folder type, which File Explorer uses for ordinary folders.
+    let name = winda.sys.wide("Shell\\{5C4F28B5-F869-4E84-8E60-F11DB97C5CC7}")
+    let g = winda.sys.guid("55272a00-42cb-11ce-8135-00aa004bb851")
+    winda.sys.w64(cell, 0)
+    // SHGVSPB_FOLDERNODEFAULTS
+    let hr = winda.sys.Api.view_bag(id, name, 0x80000005, g, cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(name)
+    winda.sys.Api.co_free(id)
+    let bag = winda.sys.r64(cell)
+    if hr < 0 || bag == 0 { return .None }
+    defer winda.sys.release(bag)
+    let mode = bag_number(bag, "LogicalViewMode")
+    if mode == 0 { return .None }
+    let out = SavedView { mode, icon: bag_number(bag, "IconSize"), sort: 0, desc: false, group: 0, group_desc: bag_number(bag, "GroupByDirection") == 0xFFFFFFFF, cols: [] }
+    let sort = bag_bytes(bag, "Sort")
+    if winda.sys.r32(sort + 16) > 0 { out.sort = col_at(sort + 20); out.desc = winda.sys.r32(sort + 40) == 0xFFFFFFFF }
+    winda.sys.Api.free(sort)
+    let cols = bag_bytes(bag, "ColInfo")
+    if winda.sys.r32(cols + 16) == 0xFDDFDFFD && winda.sys.r32(cols + 36) == 24 {
+        for i in 0..std.num.min(winda.sys.r32(cols + 32).to_u64(), 80) {
+            let c = col_at(cols + 40 + i * 24)
+            if c != 0 { out.cols.push((c, winda.sys.r32(cols + 60 + i * 24))) }
+        }
+    }
+    winda.sys.Api.free(cols)
+    let v = bag_read(bag, "GroupByKey:FMTID")
+    // VT_BSTR, with the storage properties, the only ones that can group here.
+    let storage = winda.sys.r32(v) & 0xFFFF == 8 && winda.sys.text(winda.sys.r64(v + 8)).starts_with("{B725F130-47EF-101A-A5F1-02608C9EEBAC}")
+    let _ = winda.sys.Api.variant_clear(v)
+    winda.sys.Api.free(v)
+    let pid = bag_number(bag, "GroupByKey:PID")
+    if storage && pid < 1000 { for c in KNOWN_COLS { if c == pid { out.group = pid } } }
+    .Some(out)
+}
+
+/// Reads one entry into a zeroed VARIANT. The caller clears and frees it.
+priv fn bag_read(bag: u64, name: str) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let v = winda.sys.Api.calloc(1, 24)
+    let n = winda.sys.wide(name)
+    let _ = winda.sys.Com.c4(winda.sys.slot(bag, 3), bag, n, v, 0)
+    winda.sys.Api.free(n)
+    v
+}
+
+priv fn bag_number(bag: u64, name: str) -> u32 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let v = bag_read(bag, name)
+    // VT_I4 and VT_UI4
+    let t = winda.sys.r32(v) & 0xFFFF
+    let n: u32 = if t == 3 || t == 19 { winda.sys.r32(v + 8) } else { 0 }
+    let _ = winda.sys.Api.variant_clear(v)
+    winda.sys.Api.free(v)
+    n
+}
+
+/// Binary entries come as a stream. The result has 2000 bytes, with zeros after the end; the caller frees it.
+priv fn bag_bytes(bag: u64, name: str) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let out = winda.sys.Api.calloc(1, 2000)
+    let v = bag_read(bag, name)
+    // VT_UNKNOWN
+    if winda.sys.r32(v) & 0xFFFF == 13 {
+        let s = winda.sys.cast(winda.sys.r64(v + 8), "0c733a30-2a1c-11ce-ade5-00aa0044773d") ?? 0
+        if s != 0 { let _ = winda.sys.Com.c4(winda.sys.slot(s, 3), s, out, 2000, 0); winda.sys.release(s) }
+    }
+    let _ = winda.sys.Api.variant_clear(v)
+    winda.sys.Api.free(v)
+    out
+}
+
+/// Opens a path or a `shell:` name.
+pub fn open(name: str) -> u64 needs { std.Unsafe, winda.sys.Api } fails { winda.sys.ComError } {
+    let w = winda.sys.wide(name)
+    let g = winda.sys.guid(ITEM2)
+    let cell = winda.sys.Api.calloc(1, 8)
+    let hr = winda.sys.Api.item_from_name(w, 0, g, cell)
+    let v = winda.sys.r64(cell)
+    winda.sys.Api.free(cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(w)
+    winda.sys.ok(hr, 2000)?
+    v
+}
+
+/// Opens something inside a folder by its name.
+pub fn open_in(folder: u64, name: str) -> u64 needs { std.Unsafe, winda.sys.Api } fails { winda.sys.ComError } {
+    let w = winda.sys.wide(name)
+    let g = winda.sys.guid(ITEM2)
+    let cell = winda.sys.Api.calloc(1, 8)
+    let hr = winda.sys.Api.item_in(folder, w, 0, g, cell)
+    let v = winda.sys.r64(cell)
+    winda.sys.Api.free(cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(w)
+    winda.sys.ok(hr, 2000)?
+    v
+}
+
+priv fn bind(item: u64, by: str, iid: str) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let b = winda.sys.guid(by)
+    let g = winda.sys.guid(iid)
+    let cell = winda.sys.Api.calloc(1, 8)
+    let hr = winda.sys.Com.c5(winda.sys.slot(item, 3), item, 0, b, g, cell)
+    let v = winda.sys.r64(cell)
+    winda.sys.Api.free(cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(b)
+    winda.sys.ok(hr, 2001)?
+    v
+}
+
+/// The name shown in File Explorer.
+pub fn display_name(item: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    winda.sys.text_owned(winda.sys.get1(item, 5, 0) ?? 0)
+}
+
+/// The full path, or the `::{...}` name of a folder that has none. [[open]] takes either.
+pub fn full_name(item: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    winda.sys.text_owned(winda.sys.get1(item, 5, 0x80028000) ?? 0)
+}
+
+/// The path, or "" for a folder that is not on a disk.
+pub fn path(item: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    winda.sys.text_owned(winda.sys.get1(item, 5, 0x80058000) ?? 0)
+}
+
+pub fn parent(item: u64) -> Option<u64> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let p = winda.sys.get(item, 4) ?? 0
+    if p == 0 { return .None }
+    let q = winda.sys.cast(p, ITEM2) ?? 0
+    winda.sys.release(p)
+    if q == 0 { .None } else { .Some(q) }
+}
+
+/// The order the folder itself gives two of its items.
+pub fn shell_order(a: u64, b: u64) -> i32 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let cell = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Com.c4(winda.sys.slot(a, 7), a, b, 0, cell)
+    let r = std.ffi.MutPtr.from_raw<i32>(cell).read()
+    winda.sys.Api.free(cell)
+    r
+}
+
+pub fn attributes(item: u64, mask: u32) -> u32 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    (winda.sys.get1(item, 6, mask.to_u64()) ?? 0).to_u32() & mask
+}
+
+priv fn entry(item: u64) -> Entry needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let a = attributes(item, IS_FOLDER | IS_ARCHIVE | IS_HIDDEN)
+    // A ZIP file is both a folder and a file; File Explorer sorts it with the files.
+    Entry { item, name: display_name(item), folder: a & (IS_FOLDER | IS_ARCHIVE) == IS_FOLDER, hidden: a & IS_HIDDEN != 0 }
+}
+
+/// Everything in a folder, in the shell's order.
+pub fn list(folder: u64) -> Vec<Entry> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let e = bind(folder, BY_ENUM, ITEM_ENUM)?
+    let out: Vec<Entry> = []
+    let cell = winda.sys.Api.calloc(33, 8)
+    let g = winda.sys.guid(ITEM2)
+    loop {
+        winda.sys.w32(cell + 256, 0)
+        let hr = winda.sys.Com.c4(winda.sys.slot(e, 3), e, 32, cell, cell + 256)
+        let n = winda.sys.r32(cell + 256).to_u64()
+        for i in 0..n {
+            let raw = winda.sys.r64(cell + i * 8)
+            let item = winda.sys.get1(raw, 0, g) ?? 0
+            winda.sys.release(raw)
+            if item != 0 { out.push(entry(item)) }
+        }
+        if hr != 0 || n == 0 { break }
+    }
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(cell)
+    winda.sys.release(e)
+    out
+}
+
+/// Reads the size, date and type used for sorting.
+pub fn fill(mut e: Entry) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let k = key(COL_SIZE)
+    e.size = winda.sys.get1(e.item, 19, k) ?? 0
+    winda.sys.w32(k + 16, COL_DATE)
+    e.date = winda.sys.get1(e.item, 15, k) ?? 0
+    winda.sys.w32(k + 16, COL_TYPE)
+    e.type_name = winda.sys.text_owned(winda.sys.get1(e.item, 17, k) ?? 0)
+    winda.sys.Api.free(k)
+}
+
+/// A date property as a number, to sort by.
+pub fn moment(item: u64, col: u32) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let k = key(col)
+    let v = winda.sys.get1(item, 15, k) ?? 0
+    winda.sys.Api.free(k)
+    v
+}
+
+/// A property as File Explorer prints it.
+pub fn shown(item: u64, col: u32) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let k = key(col)
+    let v = winda.sys.Api.calloc(1, 32)
+    let s = ""
+    if winda.sys.Com.c3(winda.sys.slot(item, 13), item, k, v) >= 0 && winda.sys.r32(v) & 0xFFFF != 0 {
+        let flags: u32 = if col == COL_SIZE || col == COL_PACKED { 4 } else { 0 }
+        if winda.sys.Api.format_property(k, v, flags, v + 24) >= 0 { s = winda.sys.text_owned(winda.sys.r64(v + 24)) }
+    }
+    let _ = winda.sys.Api.variant_clear(v)
+    winda.sys.Api.free(v)
+    winda.sys.Api.free(k)
+    s
+}
+
+/// Index of the item's icon in the system image list, so equal icons are drawn once.
+pub fn icon_index(item: u64) -> u32 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let c = winda.sys.Api.calloc(1, 712)
+    let _ = winda.sys.Api.id_of(item, c + 700)
+    let id = winda.sys.r64(c + 700)
+    let _ = winda.sys.Api.file_info(id, 0, c, 696, 0x4009)
+    let n = winda.sys.r32(c + 8)
+    winda.sys.Api.co_free(id)
+    winda.sys.Api.free(c)
+    n
+}
+
+/// A premultiplied BGRA picture. The caller frees `bits`.
+@derive(Copy)
+pub struct Picture { pub bits: u64, pub w: u32, pub h: u32 }
+
+/// An icon from imageres.dll by its number.
+pub fn stock_picture(id: u64, px: u32) -> Option<Picture> needs { std.Unsafe, winda.sys.Api } {
+    let name = winda.sys.wide("imageres.dll")
+    // LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_SEARCH_SYSTEM32
+    let dll = winda.sys.Api.load_library(name, 0, 0x822)
+    winda.sys.Api.free(name)
+    if dll == 0 { return .None }
+    let icon = winda.sys.Api.image_load(dll, id, 1, px.to_i32(), px.to_i32(), 0)
+    if icon == 0 { return .None }
+    // ICONINFO has the mask at 16 and the colours at 24.
+    let info = winda.sys.Api.calloc(1, 32)
+    let ok = winda.sys.Api.icon_info(icon, info) != 0
+    let mask = winda.sys.r64(info + 16)
+    let bmp = winda.sys.r64(info + 24)
+    winda.sys.Api.free(info)
+    let _ = winda.sys.Api.icon_free(icon)
+    if !ok || bmp == 0 { return .None }
+    let _ = winda.sys.Api.gdi_free(mask)
+    .Some(pixels(bmp))
+}
+
+/// Whether Windows Firewall blocks network discovery now, and file sharing. File Explorer warns about it in Network.
+pub fn network_hidden() -> (bool, bool) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let c = winda.sys.guid("e2b3c97f-6ae1-41ac-817a-f6f92166d7dd")
+    let g = winda.sys.guid("98325047-c671-4174-8d81-defcd3f03186")
+    let cell = winda.sys.Api.calloc(1, 8)
+    defer winda.sys.Api.free(cell)
+    let _ = winda.sys.Api.co_create(c, 0, 1, g, cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(c)
+    let policy = winda.sys.r64(cell)
+    if policy == 0 { return (false, false) }
+    defer winda.sys.release(policy)
+    (group_off(policy, "@FirewallAPI.dll,-32752"), group_off(policy, "@FirewallAPI.dll,-28502"))
+}
+
+priv fn group_off(policy: u64, group: str) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let w = winda.sys.wide(group)
+    // A BSTR has its length in bytes in front.
+    let n = group.len() * 2
+    let b = winda.sys.Api.calloc(1, n + 16)
+    winda.sys.w32(b + 4, n.to_u32())
+    let _ = winda.sys.Api.copy(b + 8, w, n)
+    winda.sys.Api.free(w)
+    let on = winda.sys.Api.calloc(1, 8)
+    // INetFwPolicy2.IsRuleGroupCurrentlyEnabled
+    let hr = winda.sys.Com.c3(winda.sys.slot(policy, 27), policy, b + 8, on)
+    let off = hr >= 0 && winda.sys.r32(on) & 0xFFFF == 0
+    winda.sys.Api.free(on)
+    winda.sys.Api.free(b)
+    off
+}
+
+/// The item's icon, or its thumbnail when `icon_only` is false.
+pub fn picture(item: u64, px: u32, icon_only: bool) -> Option<Picture> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } { picture_as(item, px, if icon_only { 4 } else { 0 }) }
+
+/// How File Explorer frames a photo at one size. The numbers are percentages of the shadow, across the start and the end of the photo.
+struct Frame { cut: u32, lead: u64, start: Vec<u64>, inner: u64, end: Vec<u64> }
+
+/// A thumbnail in a square, with the shadow File Explorer draws behind opaque photos.
+pub fn thumbnail(item: u64, px: u32) -> Option<Picture> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    // Only real thumbnails get a shadow, icons do not.
+    let f = if px >= 200 { Frame { cut: 12, lead: 2, start: [5, 13, 25, 40, 60, 78, 87, 95], inner: 2, end: [95, 87, 78, 60, 40, 25, 13, 5] } }
+        else if px >= 72 { Frame { cut: 6, lead: 1, start: [12, 34, 66, 88], inner: 1, end: [88, 66, 34, 12] } }
+        else { Frame { cut: 3, lead: 0, start: [0, 25, 75], inner: 0, end: [75, 25] } }
+    let .Some(p) = picture_as(item, px - f.cut, 8) else { return picture(item, px, false) }
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let side = px.to_u64()
+    let tail = f.end.len() - f.inner
+    let opaque = true
+    for i in 0..w * h { opaque = opaque && winda.sys.r32(p.bits + i * 4) >> 24 == 255 }
+    if !opaque || w + f.lead + tail > side || h + f.lead + tail > side || w < 12 || h < 12 {
+        winda.sys.Api.free(p.bits)
+        return picture(item, px, false)
+    }
+    let bits = winda.sys.Api.calloc(side * side, 4)
+    let x0 = (side - w - f.lead - tail) / 2
+    let y0 = (side - h - f.lead - tail) / 2
+    for y in 0..h + f.lead + tail {
+        for x in 0..w + f.lead + tail {
+            let a = 102 * shade(f, x, w) * shade(f, y, h) / 10000
+            winda.sys.w32(bits + ((y0 + y) * side + x0 + x) * 4, a.to_u32() << 24)
+        }
+    }
+    for y in 0..h { let _ = winda.sys.Api.copy(bits + ((y0 + f.lead + y) * side + x0 + f.lead) * 4, p.bits + y * w * 4, w * 4) }
+    winda.sys.Api.free(p.bits)
+    .Some(Picture { bits, w: px, h: px })
+}
+
+/// The strength of the shadow at `i`, counted from its first pixel, for a photo of `n` pixels.
+priv fn shade(f: Frame, i: u64, n: u64) -> u64 {
+    if i < f.start.len() { return f.start[i] }
+    let last = f.lead + n - f.inner
+    if i >= last && i - last < f.end.len() { f.end[i - last] } else { 100 }
+}
+
+/// `flags`: 4 only the icon, 8 only a real thumbnail.
+pub fn picture_as(item: u64, px: u32, flags: u64) -> Option<Picture> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let f = winda.sys.cast(item, IMAGE_FACTORY) ?? 0
+    if f == 0 { return .None }
+    let size = (px.to_u64() << 32) | px.to_u64()
+    let cell = winda.sys.Api.calloc(1, 8)
+    let hr = winda.sys.Com.c4(winda.sys.slot(f, 3), f, size, flags, cell)
+    let bmp = winda.sys.r64(cell)
+    winda.sys.Api.free(cell)
+    winda.sys.release(f)
+    if hr < 0 || bmp == 0 { return .None }
+    .Some(pixels(bmp))
+}
+
+/// Reads a bitmap and deletes it.
+priv fn pixels(bmp: u64) -> Picture needs { std.Unsafe, winda.sys.Api } {
+    let info = winda.sys.Api.calloc(1, 128)
+    let _ = winda.sys.Api.gdi_info(bmp, 32, info)
+    let w = winda.sys.r32(info + 4)
+    let h = winda.sys.r32(info + 8)
+    let head = info + 64
+    winda.sys.w32(head, 40)
+    winda.sys.w32(head + 4, w)
+    winda.sys.w32(head + 8, (0x1_0000_0000 - h.to_u64()).to_u32())
+    winda.sys.w32(head + 12, 0x200001)
+    let bits = winda.sys.Api.calloc(w.to_u64() * h.to_u64(), 4)
+    let dc = winda.sys.Api.dc_get(0)
+    let _ = winda.sys.Api.dib_bits(dc, bmp, 0, h, bits, head, 0)
+    let _ = winda.sys.Api.dc_free(0, dc)
+    let _ = winda.sys.Api.gdi_free(bmp)
+    winda.sys.Api.free(info)
+    premultiply(bits, w.to_u64() * h.to_u64())
+    Picture { bits, w, h }
+}
+
+/// Folder thumbnails come with plain colours, which WinUI would add to the background. A colour above its alpha gives them away.
+priv fn premultiply(bits: u64, n: u64) needs { std.Unsafe } {
+    let plain = false
+    let solid = false
+    for i in 0..n {
+        let p = winda.sys.r32(bits + i * 4)
+        let a = p >> 24
+        solid = solid || a != 0
+        plain = plain || (p & 0xFF) > a || (p >> 8 & 0xFF) > a || (p >> 16 & 0xFF) > a
+    }
+    if !plain { return }
+    for i in 0..n {
+        let p = winda.sys.r32(bits + i * 4)
+        // A picture with no alpha at all is opaque.
+        let a = if solid { p >> 24 } else { 255 }
+        winda.sys.w32(bits + i * 4, a << 24 | (p >> 16 & 0xFF) * a / 255 << 16 | (p >> 8 & 0xFF) * a / 255 << 8 | (p & 0xFF) * a / 255)
+    }
+}
+
+/// `IContextMenu` of several items in one folder.
+priv fn menu_of(items: Vec<u64>) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let arr = array(items)?
+    defer winda.sys.release(arr)
+    bind(arr, BY_UI, MENU)?
+}
+
+const DROP_TARGET: str = "00000122-0000-0000-c000-000000000046"
+
+/// The items as a data object, for a drag. The caller releases it.
+pub fn data_of(items: Vec<u64>) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let arr = array(items)?
+    defer winda.sys.release(arr)
+    bind(arr, "b8c0bd9f-ed24-455c-83e6-d5390c4fe8c4", "0000010e-0000-0000-c000-000000000046")?
+}
+
+/// Puts a block of `n` bytes, which it takes over, into a data object under a named format.
+priv fn put_data(data: u64, format: str, block: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let name = winda.sys.wide(format)
+    // A FORMATETC and a STGMEDIUM, both for global memory.
+    let f = winda.sys.Api.calloc(7, 8)
+    winda.sys.w32(f, winda.sys.Api.format_named(name))
+    winda.sys.w32(f + 16, 1)
+    winda.sys.w32(f + 20, 0xFFFFFFFF)
+    winda.sys.w32(f + 24, 1)
+    winda.sys.w32(f + 32, 1)
+    winda.sys.w64(f + 40, block)
+    if winda.sys.Com.c4(winda.sys.slot(data, 7), data, f, f + 32, 1) < 0 { let _ = winda.sys.Api.global_free(block) }
+    winda.sys.Api.free(f)
+    winda.sys.Api.free(name)
+}
+
+/// The label next to the pointer during a drag, such as "Move to: folder". No effect leaves the picture alone.
+pub fn drop_label(data: u64, effect: u64, name: str, program: bool, pl: bool) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    // A DROPDESCRIPTION: the picture, the text and what goes into its %1. The picture has the number of the effect.
+    let d = winda.sys.Api.global_new(0x40, 1044)
+    if d == 0 { return }
+    let kind: u64 = if effect & 2 != 0 { 2 } else if effect & 1 != 0 { 1 } else if effect & 4 != 0 { 4 } else { 0 }
+    winda.sys.w32(d, if kind == 0 { 8 } else { kind.to_u32() })
+    if kind != 0 {
+        let text = if program { if pl { "Otwórz za pomocą: %1" } else { "Open with %1" } } else {
+            match kind { 2 => if pl { "Przenieś do: %1" } else { "Move to %1" }, 1 => if pl { "Kopiuj do: %1" } else { "Copy to %1" }, _ => if pl { "Utwórz link w: %1" } else { "Create link in %1" } }
+        }
+        for p in [(text, 4u64), (name.clone(), 524u64)] {
+            let w = winda.sys.wide(p.0)
+            let _ = winda.sys.Api.copy(d + p.1, w, std.num.min(winda.sys.Api.wide_len(w).to_u64(), 259) * 2)
+            winda.sys.Api.free(w)
+        }
+    }
+    put_data(data, "DropDescription", d)
+}
+
+/// The shell's helper that draws the picture and the label of a drag over a window. The caller releases it.
+pub fn drag_helper() -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let c = winda.sys.guid("4657278a-411b-11d2-839a-00c04fd918d0")
+    let g = winda.sys.guid("4657278b-411b-11d2-839a-00c04fd918d0")
+    let cell = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Api.co_create(c, 0, 1, g, cell)
+    let h = winda.sys.r64(cell)
+    winda.sys.Api.free(cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(c)
+    h
+}
+
+/// Drags a data object with the mouse until the button is released, and releases it.
+pub fn drag(data: u64, hwnd: u64) -> i32 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    // DSH_ALLOWDROPDESCRIPTIONTEXT, or the label would show only its picture.
+    let flags = winda.sys.Api.global_new(0x40, 4)
+    if flags != 0 { winda.sys.w32(flags, 1); put_data(data, "DragSourceHelperFlags", flags) }
+    let out = winda.sys.Api.calloc(1, 8)
+    // Copy, move or link.
+    let hr = winda.sys.Api.drag(hwnd, data, 0, 7, out)
+    winda.sys.Api.free(out)
+    winda.sys.release(data)
+    hr
+}
+
+pub fn is_folder(item: u64) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } { attributes(item, IS_FOLDER) != 0 }
+
+/// The drop target of an open folder, or of an item seen from outside such as a program. 0 when it takes no files.
+pub fn drop_target(item: u64, hwnd: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let f = if attributes(item, IS_FOLDER) != 0 { bind(item, BY_FOLDER, FOLDER) ?? 0 } else { 0 }
+    if f == 0 {
+        let arr = array([item]) ?? 0
+        if arr == 0 { return 0 }
+        let t = bind(arr, BY_UI, DROP_TARGET) ?? 0
+        winda.sys.release(arr)
+        return t
+    }
+    let g = winda.sys.guid(DROP_TARGET)
+    let cell = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Com.c4(winda.sys.slot(f, 8), f, hwnd, g, cell)
+    let target = winda.sys.r64(cell)
+    winda.sys.Api.free(cell)
+    winda.sys.Api.free(g)
+    winda.sys.release(f)
+    target
+}
+
+/// Puts the items into a new ZIP file next to them, through the "Compressed (zipped) folder" of the Send to menu.
+pub fn zip(items: Vec<u64>) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let data = data_of(items)?
+    defer winda.sys.release(data)
+    let c = winda.sys.guid("888dca60-fc0a-11cf-8f0f-00c04fd7d062")
+    let g = winda.sys.guid(DROP_TARGET)
+    let cell = winda.sys.Api.calloc(1, 8)
+    defer winda.sys.Api.free(cell)
+    let hr = winda.sys.Api.co_create(c, 0, 1, g, cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(c)
+    winda.sys.ok(hr, 2011)?
+    let t = winda.sys.r64(cell)
+    defer winda.sys.release(t)
+    winda.sys.w64(cell, 1)
+    winda.sys.ok(winda.sys.Com.c5(winda.sys.slot(t, 3), t, data, 1, 0, cell), 2012)?
+    winda.sys.w64(cell, 1)
+    winda.sys.ok(winda.sys.Com.c5(winda.sys.slot(t, 6), t, data, 1, 0, cell), 2013)?
+}
+
+/// One entry of the shell's "New" menu.
+pub struct NewItem { pub id: u64, pub text: str }
+
+/// The shell's "New" menu for a folder. The caller releases it.
+pub fn new_menu(folder: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let c = winda.sys.guid("d969a300-e7ff-11d0-a93b-00a0c90f2719")
+    let g = winda.sys.guid(MENU3)
+    let cell = winda.sys.Api.calloc(2, 8)
+    defer winda.sys.Api.free(cell)
+    let hr = winda.sys.Api.co_create(c, 0, 1, g, cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(c)
+    winda.sys.ok(hr, 2007)?
+    let menu = winda.sys.r64(cell)
+    let init = winda.sys.cast(menu, "000214e8-0000-0000-c000-000000000046")?
+    let _ = winda.sys.Api.id_of(folder, cell + 8)
+    let hr2 = winda.sys.Com.c4(winda.sys.slot(init, 3), init, winda.sys.r64(cell + 8), 0, 0)
+    winda.sys.Api.co_free(winda.sys.r64(cell + 8))
+    winda.sys.release(init)
+    winda.sys.ok(hr2, 2008)?
+    menu
+}
+
+/// Reads the entries of a menu from [[new_menu]], in order. A line has an empty text.
+/// The menu itself comes back in `pop`; it must stay open until [[new_run]], and the caller destroys it.
+pub fn new_items(menu: u64, mut pop: u64) -> Vec<NewItem> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let out: Vec<NewItem> = []
+    pop = winda.sys.Api.popup_new()
+    let _ = winda.sys.Com.c6(winda.sys.slot(menu, 3), menu, pop, 0, 1, 0x7FFF, 0)
+    let info = winda.sys.Api.calloc(1, 80)
+    let text = winda.sys.Api.calloc(260, 2)
+    winda.sys.w32(info, 80)
+    winda.sys.w32(info + 4, 4)
+    let _ = winda.sys.Api.popup_item(pop, 0, 1, info)
+    let sub = winda.sys.r64(info + 24)
+    let cell = winda.sys.Api.calloc(1, 8)
+    // WM_INITMENUPOPUP fills the submenu.
+    let _ = winda.sys.Com.c5(winda.sys.slot(menu, 7), menu, 0x117, sub, 0, cell)
+    winda.sys.Api.free(cell)
+    let n = winda.sys.Api.popup_count(sub)
+    for i in 0..std.num.max(n, 0).to_u64() {
+        // Type, id and text.
+        winda.sys.w32(info + 4, 0x142)
+        winda.sys.w64(info + 56, text)
+        winda.sys.w32(info + 64, 260)
+        winda.sys.w16(text, 0)
+        let _ = winda.sys.Api.popup_item(sub, i.to_u32(), 1, info)
+        let line = winda.sys.r32(info + 8) & 0x800 != 0
+        out.push(NewItem { id: winda.sys.r32(info + 16).to_u64(), text: if line { "" } else { winda.sys.text(text) } })
+    }
+    winda.sys.Api.free(text)
+    winda.sys.Api.free(info)
+    out
+}
+
+/// Creates the file behind an entry of [[new_items]].
+pub fn new_run(menu: u64, id: u64, hwnd: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } { invoke(menu, id - 1, hwnd, false)? }
+
+priv fn array(items: Vec<u64>) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let n = items.len()
+    let ids = winda.sys.Api.calloc(n + 1, 8)
+    for i in 0..n { let _ = winda.sys.Api.id_of(items[i], ids + i * 8) }
+    let hr = winda.sys.Api.array_from_ids(n.to_u32(), ids, ids + n * 8)
+    let arr = winda.sys.r64(ids + n * 8)
+    for i in 0..n { winda.sys.Api.co_free(winda.sys.r64(ids + i * 8)) }
+    winda.sys.Api.free(ids)
+    winda.sys.ok(hr, 2002)?
+    arr
+}
+
+priv fn invoke(menu: u64, verb: u64, hwnd: u64, shift: bool) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let c = winda.sys.Api.calloc(1, 56)
+    winda.sys.w32(c, 56)
+    // CMIC_MASK_SHIFT_DOWN makes `delete` skip the Recycle Bin, after asking.
+    if shift { winda.sys.w32(c + 4, 0x10000000) }
+    winda.sys.w64(c + 8, hwnd)
+    winda.sys.w64(c + 16, verb)
+    winda.sys.w32(c + 40, 1)
+    let hr = winda.sys.Com.c2(winda.sys.slot(menu, 4), menu, c)
+    winda.sys.Api.free(c)
+    winda.sys.ok(hr, 2003)?
+}
+
+/// Runs a shell command such as `copy`, `cut`, `paste`, `delete` or `properties`; "" runs the default one.
+pub fn run(items: Vec<u64>, verb: str, hwnd: u64, shift: bool = false) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    if items.len() == 0 { return }
+    let menu = menu_of(items)?
+    defer winda.sys.release(menu)
+    let pop = winda.sys.Api.popup_new()
+    defer drop_popup(pop)
+    let flags: u64 = if verb == "" { 1 } else { 0 }
+    winda.sys.ok(winda.sys.Com.c6(winda.sys.slot(menu, 3), menu, pop, 0, 1, 0x7FFF, flags), 2004)?
+    if verb == "" {
+        let id = winda.sys.Api.popup_default(pop, 0, 0)
+        if id == std.u32.MAX { return }
+        invoke(menu, id.to_u64() - 1, hwnd, false)?
+    } else {
+        let a = winda.sys.Api.calloc(verb.len() + 1, 1)
+        for i in 0..verb.len() { winda.sys.w8(a + i, verb.byte(i)) }
+        defer winda.sys.Api.free(a)
+        invoke(menu, a, hwnd, shift)?
+    }
+}
+
+priv fn drop_popup(p: u64) needs { winda.sys.Api } { let _ = winda.sys.Api.popup_free(p) }
+
+/// Whether File Explorer opens the classic menu on a right click: with the known registry switch, and on a PC where UAC is off.
+pub fn old_menus() -> bool needs { std.Unsafe, winda.sys.Api } {
+    let c = winda.sys.Api.calloc(1, 8)
+    let n = winda.sys.Api.calloc(1, 8)
+    winda.sys.w32(n, 4)
+    let a = winda.sys.wide("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System")
+    let b = winda.sys.wide("EnableLUA")
+    let off = winda.sys.Api.reg_value(0xFFFFFFFF80000002, a, b, 0x10, 0, c, n) == 0 && winda.sys.r32(c) == 0
+    let k = winda.sys.wide("Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32")
+    let switched = winda.sys.Api.reg_open(0xFFFFFFFF80000001, k, 0, 0x20019, c) == 0
+    if switched { let _ = winda.sys.Api.reg_close(winda.sys.r64(c)) }
+    for p in [k, b, a, n, c] { winda.sys.Api.free(p) }
+    off || switched
+}
+
+/// An entry that File Explorer adds to the classic menu itself. `depth` 1 puts it in the submenu above it; no text is a line.
+pub struct Extra { pub depth: u64, pub text: str, pub id: u64, pub on: bool, pub gray: bool }
+
+/// `proc` gets the window's messages meanwhile, since the shell fills New and Send to only when they open.
+/// Shows the classic menu at the pointer and runs the choice. A choice among `extra`, or Rename (given as `rename`), is returned instead.
+pub fn classic_menu(folder: u64, items: Vec<u64>, extra: Vec<Extra>, rename: u64, hwnd: u64, proc: u64, point: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let menu = if items.len() > 0 { menu_of(items)? } else { background_menu(folder, hwnd)? }
+    defer winda.sys.release(menu)
+    let pop = winda.sys.Api.popup_new()
+    defer drop_popup(pop)
+    // Explore, and CMF_CANRENAME for a single item.
+    winda.sys.ok(winda.sys.Com.c6(winda.sys.slot(menu, 3), menu, pop, 0, 1, 0x7FFF, if items.len() == 1 { 0x14 } else { 4 }), 2004)?
+    let place: u32 = 0
+    let sub: u64 = 0
+    let sub_at: u32 = 0
+    for i in 0..extra.len() {
+        let x = extra[i]
+        let text = winda.sys.wide(x.text)
+        let look: u32 = 0x400 | (if x.text == "" { 0x800 } else { 0 }) | (if x.on { 8 } else { 0 }) | (if x.gray { 1 } else { 0 })
+        if x.depth == 1 {
+            let _ = winda.sys.Api.popup_insert(sub, sub_at, look, 0x8000 + x.id, text)
+            sub_at += 1
+        } else {
+            let opens = i + 1 < extra.len() && extra[i + 1].depth == 1
+            if opens { sub = winda.sys.Api.popup_new(); sub_at = 0 }
+            let _ = winda.sys.Api.popup_insert(pop, place, if opens { look | 0x10 } else { look }, if opens { sub } else { 0x8000 + x.id }, text)
+            place += 1
+        }
+        winda.sys.Api.free(text)
+    }
+    let at = winda.sys.Api.calloc(1, 8)
+    if point == 0 { let _ = winda.sys.Api.cursor_pos(at) } else { winda.sys.w64(at, point) }
+    // A screen left of the main one has negative positions.
+    let x = std.ffi.MutPtr.from_raw<i32>(at).read()
+    let y = std.ffi.MutPtr.from_raw<i32>(at + 4).read()
+    winda.sys.Api.free(at)
+    let _ = winda.sys.Api.hook_on(hwnd, proc, 1, menu)
+    let id = winda.sys.Api.popup_track(pop, 0x100, x, y, hwnd, 0).to_i64().to_u64()
+    let _ = winda.sys.Api.hook_off(hwnd, proc, 1)
+    if id == 0 { return 0 }
+    if id >= 0x8000 { return id - 0x8000 }
+    if verb_of(menu, id - 1) == "rename" { return rename }
+    invoke(menu, id - 1, hwnd, false)?
+    0
+}
+
+/// The language-independent name of a menu entry, or "".
+priv fn verb_of(menu: u64, n: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let b = winda.sys.Api.calloc(260, 2)
+    // GCS_VERBW
+    let hr = winda.sys.Com.c6(winda.sys.slot(menu, 5), menu, n, 4, 0, b, 260)
+    let r = if hr < 0 { "" } else { winda.sys.text(b) }
+    winda.sys.Api.free(b)
+    r
+}
+
+priv fn background_menu(folder: u64, hwnd: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let f = bind(folder, BY_FOLDER, FOLDER)?
+    defer winda.sys.release(f)
+    let g = winda.sys.guid(MENU)
+    let cell = winda.sys.Api.calloc(1, 8)
+    let hr = winda.sys.Com.c4(winda.sys.slot(f, 8), f, hwnd, g, cell)
+    let v = winda.sys.r64(cell)
+    winda.sys.Api.free(cell)
+    winda.sys.Api.free(g)
+    winda.sys.ok(hr, 2005)?
+    v
+}
+
+priv fn file_op(hwnd: u64, flags: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let c = winda.sys.guid(FILE_OP_CLASS)
+    let g = winda.sys.guid(FILE_OP)
+    let cell = winda.sys.Api.calloc(1, 8)
+    let hr = winda.sys.Api.co_create(c, 0, 23, g, cell)
+    let op = winda.sys.r64(cell)
+    winda.sys.Api.free(cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(c)
+    winda.sys.ok(hr, 2006)?
+    winda.sys.put(op, 5, flags)?
+    winda.sys.put(op, 9, hwnd)?
+    op
+}
+
+/// Renames an item, with File Explorer's own conflict and permission dialogs.
+pub fn rename(item: u64, name: str, hwnd: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let op = file_op(hwnd, 0x20000040)?
+    defer winda.sys.release(op)
+    let w = winda.sys.wide(name)
+    defer winda.sys.Api.free(w)
+    winda.sys.ok(winda.sys.Com.c4(winda.sys.slot(op, 12), op, item, w, 0), 12)?
+    winda.sys.call(op, 21)?
+}
+
+/// Creates a folder or an empty file, adding a number when the name is taken.
+pub fn create(folder: u64, name: str, is_folder: bool, hwnd: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let op = file_op(hwnd, 0x20000048)?
+    defer winda.sys.release(op)
+    let w = winda.sys.wide(name)
+    defer winda.sys.Api.free(w)
+    winda.sys.ok(winda.sys.Com.c6(winda.sys.slot(op, 20), op, folder, if is_folder { 16 } else { 128 }, w, 0, 0), 20)?
+    winda.sys.call(op, 21)?
+}
+
+/// Compares names the way File Explorer does, so `file2` sorts before `file10`.
+pub fn compare(a: str, b: str) -> i32 needs { winda.sys.Api } {
+    let x = winda.sys.wide(a)
+    let y = winda.sys.wide(b)
+    let r = winda.sys.Api.compare_names(x, y)
+    winda.sys.Api.free(x)
+    winda.sys.Api.free(y)
+    r
+}
+
+/// The name as it is edited, with its extension even when extensions are hidden.
+pub fn edit_name(item: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    winda.sys.text_owned(winda.sys.get1(item, 5, 0x80031001) ?? 0)
+}
+
+/// Whether the item is pinned to Quick access (`System.Home.IsPinned`).
+pub fn pinned(item: u64) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let k = winda.sys.Api.calloc(1, 24)
+    let g = winda.sys.guid("30c8eef4-a832-41e2-ab32-e3c3ca28fd29")
+    winda.sys.w64(k, winda.sys.r64(g))
+    winda.sys.w64(k + 8, winda.sys.r64(g + 8))
+    winda.sys.w32(k + 16, 4)
+    let v = winda.sys.get1(item, 20, k) ?? 0
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(k)
+    v & 0xFFFFFFFF != 0
+}
+
+/// Where an item is, as the Home page writes it: display names below This PC, or below the user's own folder.
+pub fn location(item: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let parts: Vec<str> = []
+    let p = up_from(own(path(item)))
+    while p is .Some(q) {
+        let here = path(q)
+        // This PC is left out, unless the item lies in it directly.
+        if here != "" || parts.len() == 0 { parts.push(display_name(q)) }
+        winda.sys.release(q)
+        // A folder such as Downloads stands on its own.
+        if here == "" || is_library(here) || is_profile(here) { break }
+        p = up_from(own(here))
+    }
+    parts.reverse()
+    std.text.join(parts, "\\")
+}
+
+/// Opens a path, which gives an item whose parent is the folder on the disk.
+priv fn own(p: str) -> u64 needs { std.Unsafe, winda.sys.Api } { open(p) ?? 0 }
+
+/// `C:\Users\name`.
+priv fn is_profile(p: str) -> bool { p.len() > 9 && std.text.lower(p[1..9]) == ":\\users\\" && !p[9..p.len()].contains("\\") }
+
+/// Desktop, Downloads and the other personal folders of the user.
+pub fn is_library(p: str) -> bool {
+    let cut = p.len()
+    while cut > 0 && p.byte(cut - 1) != '\\' { cut -= 1 }
+    if cut < 2 || !is_profile(p[0..cut - 1].clone()) { return false }
+    let names: Vec<str> = ["Desktop", "Downloads", "Documents", "Pictures", "Music", "Videos"]
+    names.contains(p[cut..p.len()].clone())
+}
+
+test "personal folders are found by path" {
+    assert is_library("C:\\Users\\Ann\\Downloads")
+    assert !is_library("C:\\Users\\Ann\\Projects")
+    assert !is_library("D:\\Downloads")
+}
+
+/// Free and total bytes of a drive, or zeros.
+pub fn drive_space(item: u64) -> (u64, u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let k = winda.sys.Api.calloc(1, 24)
+    let g = winda.sys.guid("9b174b35-40ff-11d2-a27e-00c04fc30871")
+    winda.sys.w64(k, winda.sys.r64(g))
+    winda.sys.w64(k + 8, winda.sys.r64(g + 8))
+    winda.sys.w32(k + 16, 2)
+    let free = winda.sys.get1(item, 19, k) ?? 0
+    winda.sys.w32(k + 16, 3)
+    let all = winda.sys.get1(item, 19, k) ?? 0
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(k)
+    (free, all)
+}
+
+/// The parent of an item, which it releases.
+priv fn up_from(item: u64) -> Option<u64> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    if item == 0 { return .None }
+    let p = parent(item)
+    winda.sys.release(item)
+    p
+}
+
+/// Windows' own commands, from the registry's CommandStore.
+pub const UNDO: str = "0dbd7044-8ea5-4573-a924-fe8565cce18f"
+pub const REDO: str = "1cc6b704-d0f5-4dc3-a521-13620d89e8bc"
+pub const FAVORITE: str = "63e83cf9-0acb-4ae6-a075-7a7f4514a1cb"
+
+/// One command, ready to run. The caller releases `com`.
+pub struct Command { pub com: u64, pub title: str, pub icon: str }
+
+/// Makes a command for the items; none when it is hidden or disabled for them.
+pub fn command(clsid: str, items: Vec<u64>) -> Option<Command> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let c = winda.sys.guid(clsid)
+    let g = winda.sys.guid("a08ce4d0-fa25-44ab-b57c-c7b1c323e0b9")
+    let cell = winda.sys.Api.calloc(1, 8)
+    defer winda.sys.Api.free(cell)
+    let _ = winda.sys.Api.co_create(c, 0, 5, g, cell)
+    let com = winda.sys.r64(cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(c)
+    if com == 0 { return .None }
+    let arr = if items.len() == 0 { 0 } else { array(items) ?? 0 }
+    defer winda.sys.release(arr)
+    winda.sys.w64(cell, 0)
+    let hr = winda.sys.Com.c4(winda.sys.slot(com, 7), com, arr, 1, cell)
+    if hr < 0 || winda.sys.r32(cell) & 3 != 0 { winda.sys.release(com); return .None }
+    let title = command_text(com, arr, 3)
+    let icon = command_text(com, arr, 4)
+    .Some(Command { com, title, icon })
+}
+
+priv fn command_text(com: u64, arr: u64, slot: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let cell = winda.sys.Api.calloc(1, 8)
+    let hr = winda.sys.Com.c3(winda.sys.slot(com, slot), com, arr, cell)
+    let p = winda.sys.r64(cell)
+    winda.sys.Api.free(cell)
+    if hr < 0 { "" } else { winda.sys.text_owned(p) }
+}
+
+pub fn command_run(com: u64, items: Vec<u64>) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let arr = if items.len() == 0 { 0 } else { array(items)? }
+    let hr = winda.sys.Com.c3(winda.sys.slot(com, 8), com, arr, 0)
+    winda.sys.release(arr)
+    winda.sys.ok(hr, 2010)?
+}
+
+/// A context menu entry of an installed app: `kind` is `*`, `Directory`, `Directory\\Background` or an extension.
+pub struct Extension { pub kind: str, pub clsid: str }
+
+/// Reads the entries that apps declare in their manifests, as File Explorer does for its Windows 11 menu.
+pub fn extensions() -> Vec<Extension> needs { std.Unsafe, winda.sys.Api } {
+    let out: Vec<Extension> = []
+    let cell = winda.sys.Api.calloc(2, 8)
+    let name = winda.sys.Api.calloc(520, 2)
+    let path = winda.sys.wide("Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages")
+    let value = winda.sys.wide("PackageRootFolder")
+    // HKEY_CURRENT_USER, KEY_READ
+    if winda.sys.Api.reg_open(0xFFFFFFFF80000001, path, 0, 0x20019, cell) == 0 {
+        let key = winda.sys.r64(cell)
+        let i: u32 = 0
+        loop {
+            winda.sys.w32(cell + 8, 520)
+            if winda.sys.Api.reg_name(key, i, name, cell + 8, 0, 0, 0, 0) != 0 { break }
+            i += 1
+            let dir = winda.sys.Api.calloc(1040, 1)
+            winda.sys.w32(cell + 8, 1040)
+            if winda.sys.Api.reg_value(key, name, value, 2, 0, dir, cell + 8) == 0 {
+                // Apps installed elsewhere, such as VS Code, keep only the manifest with the packages.
+                let xml = read_file("${winda.sys.text(dir)}\\AppxManifest.xml")
+                if xml == "" { xml = read_file("C:\\Program Files\\WindowsApps\\${winda.sys.text(name)}\\AppxManifest.xml") }
+                for e in declared(xml) { out.push(Extension { kind: e.kind.clone(), clsid: e.clsid.clone() }) }
+            }
+            winda.sys.Api.free(dir)
+        }
+        let _ = winda.sys.Api.reg_close(key)
+    }
+    winda.sys.Api.free(value)
+    winda.sys.Api.free(path)
+    winda.sys.Api.free(name)
+    winda.sys.Api.free(cell)
+    out
+}
+
+/// The text of a file of up to 2 MB, or "" when it cannot be read.
+priv fn read_file(path: str) -> str needs { winda.sys.Api } {
+    let p = winda.sys.wide(path)
+    // Read only, binary.
+    let f = winda.sys.Api.file_open(p, 0x8000)
+    winda.sys.Api.free(p)
+    if f < 0 { return "" }
+    let all = std.bytes.Bytes.new()
+    let part: Vec<u8> = Vec.filled(65536, 0)
+    while all.len() < 2_000_000 {
+        let n = winda.sys.Api.file_read(f, mut part)
+        if n <= 0 { break }
+        all.push_bytes(part[0..n.to_u64()])
+    }
+    let _ = winda.sys.Api.file_close(f)
+    all.to_str() ?? ""
+}
+
+/// Finds the context menu entries in a manifest.
+pub fn declared(xml: str) -> Vec<Extension> {
+    let out: Vec<Extension> = []
+    if !xml.contains("FileExplorerContextMenus>") { return out }
+    let kind = ""
+    for part in xml.split("<") {
+        if part.contains(":ItemType ") { kind = attribute(part, "Type") }
+        if part.contains(":Verb ") && kind != "" { out.push(Extension { kind: kind.clone(), clsid: attribute(part, "Clsid") }) }
+    }
+    out
+}
+
+priv fn attribute(tag: str, name: str) -> str {
+    let mark = " $name=\""
+    let at = tag.find(mark) ?? return ""
+    let from = at + mark.len()
+    let to = tag.find_from("\"", from) ?? return ""
+    tag[from..to].clone()
+}
+
+test "manifest entries are read" {
+    let e = declared("<a:FileExplorerContextMenus><b:ItemType Type=\"Directory\"><b:Verb Id=\"x\" Clsid=\"12\" /></b:ItemType></a:FileExplorerContextMenus>")
+    assert e.len() == 1
+    assert e[0].kind == "Directory"
+    assert e[0].clsid == "12"
+}
+
+/// Now and a file time as local time, in units of 100 ns since 1601.
+pub fn local(utc: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let c = winda.sys.Api.calloc(2, 8)
+    if utc == 0 { winda.sys.Api.now(c) } else { winda.sys.w64(c, utc) }
+    let _ = winda.sys.Api.local_time(c, c + 8)
+    let v = winda.sys.r64(c + 8)
+    winda.sys.Api.free(c)
+    v
+}
+
+/// A number from File Explorer's own settings.
+pub fn setting(name: str, otherwise: u32) -> u32 needs { std.Unsafe, winda.sys.Api } {
+    let path = winda.sys.wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced")
+    let n = winda.sys.wide(name)
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w32(c + 4, 4)
+    // HKEY_CURRENT_USER, REG_DWORD
+    let r = winda.sys.Api.reg_value(0xFFFFFFFF80000001, path, n, 0x10, 0, c, c + 4)
+    let v = if r == 0 { winda.sys.r32(c) } else { otherwise }
+    winda.sys.Api.free(c)
+    winda.sys.Api.free(n)
+    winda.sys.Api.free(path)
+    v
+}
+
+/// Lets a menu answer a window message. False leaves the message to the window.
+pub fn menu_message(menu: u64, msg: u32, w: u64, l: u64, out: u64) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    // WM_INITMENUPOPUP, WM_DRAWITEM, WM_MEASUREITEM, WM_MENUCHAR
+    if msg != 0x117 && msg != 0x2B && msg != 0x2C && msg != 0x120 { return false }
+    // IContextMenu3
+    let m = winda.sys.cast(menu, "bcfce0a0-ec17-11d0-8d10-00a0c90f2719") ?? 0
+    if m == 0 { return false }
+    let hr = winda.sys.Com.c5(winda.sys.slot(m, 7), m, msg.to_u64(), w, l, out)
+    winda.sys.release(m)
+    hr == 0
+}
+
+/// A rectangle in the window, in physical pixels.
+@derive(Copy, Eq)
+pub struct Place { pub x: i32 = 0, pub y: i32 = 0, pub w: i32 = 0, pub h: i32 = 0 }
+
+/// A running preview handler and the child window it draws in.
+@derive(Copy)
+pub struct Viewer { pub com: u64 = 0, pub hwnd: u64 = 0 }
+
+/// Shows a file with the preview handler registered for its type, as the preview pane of File Explorer does.
+pub fn view(item: u64, path: str, hwnd: u64, at: Place) -> Option<Viewer> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let dot = path.len()
+    while dot > 0 && path.byte(dot - 1) != '.' && path.byte(dot - 1) != '\\' { dot -= 1 }
+    if dot == 0 || path.byte(dot - 1) != '.' { return .None }
+    let name = winda.sys.wide(path[dot - 1..path.len()].clone())
+    let kind = winda.sys.wide("{8895b1c6-b41f-4c1c-a562-0d564250836f}")
+    let b = winda.sys.Api.calloc(132, 2)
+    winda.sys.w32(b + 256, 128)
+    // ASSOCF_INIT_DEFAULTTOSTAR, ASSOCSTR_SHELLEXTENSION
+    let hr = winda.sys.Api.assoc(4, 16, name, kind, b, b + 256)
+    let id = if hr >= 0 { winda.sys.text(b) } else { "" }
+    winda.sys.Api.free(b)
+    winda.sys.Api.free(kind)
+    winda.sys.Api.free(name)
+    if id.len() != 38 { return .None }
+    let c = winda.sys.guid(id[1..37].clone())
+    let g = winda.sys.guid("8895b1c6-b41f-4c1c-a562-0d564250836f")
+    let cell = winda.sys.Api.calloc(1, 16)
+    // Handlers run in a process of their own, so a faulty one cannot take this window down.
+    let _ = winda.sys.Api.co_create(c, 0, 4, g, cell)
+    let com = winda.sys.r64(cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(c)
+    if com == 0 || !load_view(com, item, path) {
+        winda.sys.release(com)
+        winda.sys.Api.free(cell)
+        return .None
+    }
+    let class = winda.sys.wide("Static")
+    let win = winda.sys.Api.window_new(0, class, 0, 0x52000000, at.x, at.y, at.w, at.h, hwnd, 0, 0, 0)
+    winda.sys.Api.free(class)
+    let _ = winda.sys.Api.window_place(win, 0, 0, 0, 0, 0, 0x13)
+    rect(cell, at)
+    let set = winda.sys.Com.c3(winda.sys.slot(com, 3), com, win, cell)
+    let shown = if set >= 0 { winda.sys.Com.c1(winda.sys.slot(com, 5), com) } else { set }
+    winda.sys.Api.free(cell)
+    let v = Viewer { com, hwnd: win }
+    if shown < 0 { view_end(v); return .None }
+    .Some(v)
+}
+
+priv fn rect(p: u64, at: Place) needs { std.Unsafe } {
+    winda.sys.w64(p, 0)
+    std.ffi.MutPtr.from_raw<i32>(p + 8).write(at.w)
+    std.ffi.MutPtr.from_raw<i32>(p + 12).write(at.h)
+}
+
+/// Gives the file to the handler: as a stream, as a shell item or by path, whichever it takes.
+priv fn load_view(com: u64, item: u64, path: str) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let w = winda.sys.wide(path)
+    let ok = false
+    let a = winda.sys.cast(com, "b824b49d-22ac-4161-ac8a-9916e8fa3f7f") ?? 0
+    if a != 0 {
+        let cell = winda.sys.Api.calloc(1, 8)
+        // STGM_SHARE_DENY_NONE
+        if winda.sys.Api.stream_open(w, 0x40, 0, 0, 0, cell) >= 0 {
+            let stream = winda.sys.r64(cell)
+            ok = winda.sys.Com.c3(winda.sys.slot(a, 3), a, stream, 0) >= 0
+            winda.sys.release(stream)
+        }
+        winda.sys.Api.free(cell)
+        winda.sys.release(a)
+    }
+    if !ok {
+        let b = winda.sys.cast(com, "7f73be3f-fb79-493c-a6c7-7ee14e245841") ?? 0
+        if b != 0 { ok = winda.sys.Com.c3(winda.sys.slot(b, 3), b, item, 0) >= 0; winda.sys.release(b) }
+    }
+    if !ok {
+        let c = winda.sys.cast(com, "b7d14566-0509-4cce-a71f-0a554233bd9b") ?? 0
+        if c != 0 { ok = winda.sys.Com.c3(winda.sys.slot(c, 3), c, w, 0) >= 0; winda.sys.release(c) }
+    }
+    winda.sys.Api.free(w)
+    ok
+}
+
+/// Moves a preview after the pane changed its size.
+pub fn view_move(v: Viewer, at: Place) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let _ = winda.sys.Api.window_place(v.hwnd, 0, at.x, at.y, at.w, at.h, 0x10)
+    let p = winda.sys.Api.calloc(1, 16)
+    rect(p, at)
+    let _ = winda.sys.Com.c2(winda.sys.slot(v.com, 4), v.com, p)
+    winda.sys.Api.free(p)
+}
+
+pub fn view_end(v: Viewer) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    if v.com != 0 { let _ = winda.sys.Com.c1(winda.sys.slot(v.com, 6), v.com); winda.sys.release(v.com) }
+    if v.hwnd != 0 { let _ = winda.sys.Api.window_free(v.hwnd) }
+}
+
+/// Saves whether hidden files and extensions are shown. The shell tells every open window, as it does for File Explorer.
+pub fn save_shown(hidden: bool, endings: bool) needs { std.Unsafe, winda.sys.Api } {
+    let c = winda.sys.Api.calloc(1, 64)
+    // SSF_SHOWALLOBJECTS and SSF_SHOWEXTENSIONS are the same bits in the mask and in the state.
+    winda.sys.w32(c, (if hidden { 1 } else { 0 }) | (if endings { 2 } else { 0 }))
+    winda.sys.Api.shell_settings(c, 3, 1)
+    winda.sys.Api.free(c)
+}
+
+/// Saves one of the numbers that `setting` reads.
+pub fn save_setting(name: str, v: u32) needs { std.Unsafe, winda.sys.Api } {
+    let path = winda.sys.wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced")
+    let n = winda.sys.wide(name)
+    let c = winda.sys.Api.calloc(1, 4)
+    winda.sys.w32(c, v)
+    let _ = winda.sys.Api.reg_set(0xFFFFFFFF80000001, path, n, 4, c, 4)
+    winda.sys.Api.free(c)
+    winda.sys.Api.free(n)
+    winda.sys.Api.free(path)
+}
+
+const MARK: str = "winda.tabs"
+/// The number that tells a tab from other WM_COPYDATA messages.
+const TAB: u64 = 0x77696E6461
+
+/// Lets other windows of this app hand their tabs to this one.
+pub fn take_tabs(hwnd: u64, proc: u64, state: u64) needs { winda.sys.Api, std.Unsafe } {
+    let n = winda.sys.wide(MARK)
+    let _ = winda.sys.Api.mark_set(hwnd, n, 1)
+    winda.sys.Api.free(n)
+    let _ = winda.sys.Api.hook_on(hwnd, proc, 2, state)
+}
+
+/// Gives a folder to the window of this app whose tab strip is at a screen point. False when there is none.
+pub fn give_tab(place: str, from: u64, at: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    let to = winda.sys.Api.window_top(winda.sys.Api.window_at(at), 2)
+    if to == 0 || to == from { return false }
+    let n = winda.sys.wide(MARK)
+    let ours = winda.sys.Api.mark_get(to, n) != 0
+    winda.sys.Api.free(n)
+    let c = winda.sys.Api.calloc(4, 8)
+    winda.sys.w64(c, at)
+    let _ = winda.sys.Api.to_client(to, c)
+    let y = std.ffi.MutPtr.from_raw<i32>(c + 4).read()
+    let strip = (winda.sys.Api.window_dpi(to) * 40 / 96).to_i64()
+    let taken = false
+    if ours && y.to_i64() >= 0 && y.to_i64() < strip {
+        let w = winda.sys.wide(place)
+        winda.sys.w64(c, TAB)
+        winda.sys.w32(c + 8, (winda.sys.Api.wide_len(w).to_u32() + 1) * 2)
+        winda.sys.w64(c + 16, w)
+        // SMTO_ABORTIFHUNG
+        taken = winda.sys.Api.send(to, 0x4A, from, c, 2, 3000, c + 24) != 0 && winda.sys.r64(c + 24) == 1
+        winda.sys.Api.free(w)
+        if taken { let _ = winda.sys.Api.window_front(to) }
+    }
+    winda.sys.Api.free(c)
+    taken
+}
+
+/// The folder in a message from `give_tab`, or "".
+pub fn tab_in(msg: u32, l: u64) -> str needs { std.Unsafe, winda.sys.Api } {
+    if msg != 0x4A || winda.sys.r64(l) != TAB { return "" }
+    let n = winda.sys.r32(l + 8).to_u64()
+    let p = winda.sys.r64(l + 16)
+    // Another program could send this too, so the text is copied with an end of its own.
+    if p == 0 || n < 4 || n > 65536 { return "" }
+    let c = winda.sys.Api.calloc(n + 2, 1)
+    let _ = winda.sys.Api.copy(c, p, n)
+    let r = winda.sys.text(c)
+    winda.sys.Api.free(c)
+    r
+}
