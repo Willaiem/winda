@@ -1,0 +1,210 @@
+/// Short helpers over WinUI objects. Every setter takes any interface of the object.
+namespace winda.ui
+
+pub fn set(obj: u64, iid: str, n: u64, v: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let p = winda.sys.cast(obj, iid) ?? 0
+    if p == 0 { return }
+    let _ = winda.sys.Com.c2(winda.sys.slot(p, n), p, v)
+    winda.sys.release(p)
+}
+
+pub fn set_f(obj: u64, iid: str, n: u64, v: f64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let p = winda.sys.cast(obj, iid) ?? 0
+    if p == 0 { return }
+    let _ = winda.sys.Com.cd(winda.sys.slot(p, n), p, v)
+    winda.sys.release(p)
+}
+
+pub fn set_s(obj: u64, iid: str, n: u64, v: str) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let h = winda.sys.hstring(v)
+    set(obj, iid, n, h)
+    let _ = winda.sys.Api.hstring_free(h)
+}
+
+pub fn get(obj: u64, iid: str, n: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let p = winda.sys.cast(obj, iid) ?? 0
+    if p == 0 { return 0 }
+    let v = winda.sys.get(p, n) ?? 0
+    winda.sys.release(p)
+    v
+}
+
+pub fn get_f(obj: u64, iid: str, n: u64) -> f64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w64(c, get(obj, iid, n))
+    let v = std.ffi.MutPtr.from_raw<f64>(c).read()
+    winda.sys.Api.free(c)
+    v
+}
+
+pub fn get_s(obj: u64, iid: str, n: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    winda.sys.text_h(get(obj, iid, n))
+}
+
+/// Calls a method without arguments.
+pub fn call(obj: u64, iid: str, n: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let p = winda.sys.cast(obj, iid) ?? 0
+    if p == 0 { return }
+    let _ = winda.sys.Com.c1(winda.sys.slot(p, n), p)
+    winda.sys.release(p)
+}
+
+pub fn text(obj: u64, s: str) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    set_s(obj, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_TEXT, s)
+}
+
+pub fn show(obj: u64, on: bool) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    set(obj, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_PUT_VISIBILITY, if on { 0 } else { 1 })
+}
+
+/// Like [[enable]], for a button whose content fades by itself.
+pub fn able(obj: u64, on: bool) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    set(obj, winda.api.CONTROL, winda.api.CONTROL_PUT_IS_ENABLED, if on { 1 } else { 0 })
+}
+
+pub fn enable(obj: u64, on: bool) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    set(obj, winda.api.CONTROL, winda.api.CONTROL_PUT_IS_ENABLED, if on { 1 } else { 0 })
+    set_f(obj, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_PUT_OPACITY, if on { 1.0 } else { 0.4 })
+}
+
+pub fn width(obj: u64, w: f64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    set_f(obj, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_WIDTH, w)
+}
+
+/// Whether the element took the keyboard.
+pub fn focus(obj: u64) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let p = winda.sys.cast(obj, winda.api.UI_ELEMENT) ?? 0
+    if p == 0 { return false }
+    let r = winda.sys.get1(p, winda.api.UI_ELEMENT_FOCUS, 3) ?? 0
+    winda.sys.release(p)
+    r & 0xFF != 0
+}
+
+/// A named element under `root`.
+pub fn find(root: u64, name: str) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let p = winda.sys.cast(root, winda.api.FRAMEWORK_ELEMENT) ?? 0
+    let h = winda.sys.hstring(name)
+    let v = winda.sys.get1(p, winda.api.FRAMEWORK_ELEMENT_FIND_NAME, h) ?? 0
+    let _ = winda.sys.Api.hstring_free(h)
+    winda.sys.release(p)
+    v
+}
+
+/// Builds an element from XAML. The namespaces are added to its first tag.
+pub fn load(xaml: str) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let x = xaml.trim()
+    let cut: u64 = 1
+    while x.byte(cut) != ' ' && x.byte(cut) != '>' && x.byte(cut) != '/' { cut += 1 }
+    let whole = "${x[0..cut]} xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"${x[cut..x.len()]}"
+    let f = winda.sys.factory("Microsoft.UI.Xaml.Markup.XamlReader", winda.api.XAML_READER_STATICS)?
+    let h = winda.sys.hstring(whole)
+    defer free_h(h)
+    defer winda.sys.release(f)
+    winda.sys.get1(f, winda.api.XAML_READER_STATICS_LOAD, h)?
+}
+
+priv fn free_h(h: u64) needs { winda.sys.Api } { let _ = winda.sys.Api.hstring_free(h) }
+
+/// Text made safe for a XAML attribute.
+pub fn esc(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
+}
+
+// `IVector<T>` has the same method positions for every T.
+pub fn at(v: u64, i: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } { winda.sys.get1(v, 6, i) ?? 0 }
+pub fn count(v: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } { (winda.sys.get(v, 7) ?? 0) & 0xFFFFFFFF }
+pub fn append(v: u64, x: u64) needs { std.Unsafe, winda.sys.Com } { let _ = winda.sys.Com.c2(winda.sys.slot(v, 13), v, x) }
+pub fn insert(v: u64, i: u64, x: u64) needs { std.Unsafe, winda.sys.Com } { let _ = winda.sys.Com.c3(winda.sys.slot(v, 11), v, i, x) }
+pub fn remove(v: u64, i: u64) needs { std.Unsafe, winda.sys.Com } { let _ = winda.sys.Com.c2(winda.sys.slot(v, 12), v, i) }
+pub fn clear(v: u64) needs { std.Unsafe, winda.sys.Com } { let _ = winda.sys.Com.c1(winda.sys.slot(v, 15), v) }
+
+/// The items of a list, as `IVector<Object>`. The property itself returns `IObservableVector<Object>`.
+pub fn items(list: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let c = get(list, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS)
+    if c == 0 { return 0 }
+    let v = winda.sys.cast(c, "b32bdca4-5e52-5b27-bc5d-d66a1a268c2a") ?? 0
+    winda.sys.release(c)
+    v
+}
+
+/// The ScrollViewer in the template of a list, or 0 before the list is drawn.
+pub fn inner(list: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let help = winda.sys.factory("Microsoft.UI.Xaml.Media.VisualTreeHelper", winda.api.VISUAL_TREE_HELPER_STATICS) ?? 0
+    if help == 0 { return 0 }
+    let at = winda.sys.cast(list, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
+    // The template is a Border around the ScrollViewer.
+    for _ in 0..2 {
+        if at == 0 { break }
+        let cell = winda.sys.Api.calloc(1, 8)
+        let _ = winda.sys.Com.c4(winda.sys.slot(help, winda.api.VISUAL_TREE_HELPER_STATICS_GET_CHILD), help, at, 0, cell)
+        winda.sys.release(at)
+        at = winda.sys.r64(cell)
+        winda.sys.Api.free(cell)
+    }
+    winda.sys.release(help)
+    if at == 0 { return 0 }
+    let v = winda.sys.cast(at, winda.api.SCROLL_VIEWER) ?? 0
+    winda.sys.release(at)
+    v
+}
+
+/// Child `i` of a panel.
+pub fn child(panel: u64, i: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let c = get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    if c == 0 { return 0 }
+    let v = at(c, i)
+    winda.sys.release(c)
+    v
+}
+
+/// A `u32` boxed as an object, used as a list item.
+pub fn box_index(n: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let f = winda.sys.factory("Windows.Foundation.PropertyValue", winda.api.PROPERTY_VALUE_STATICS) ?? 0
+    if f == 0 { return 0 }
+    let v = winda.sys.get1(f, winda.api.PROPERTY_VALUE_STATICS_CREATE_U_INT32, n) ?? 0
+    winda.sys.release(f)
+    v
+}
+
+pub fn unbox_index(obj: u64) -> Option<u64> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    if obj == 0 { return .None }
+    let p = winda.sys.cast(obj, winda.api.PROPERTY_VALUE) ?? 0
+    if p == 0 { return .None }
+    let v = (winda.sys.get(p, winda.api.PROPERTY_VALUE_GET_U_INT32) ?? 0xFFFFFFFF) & 0xFFFFFFFF
+    winda.sys.release(p)
+    if v == 0xFFFFFFFF { .None } else { .Some(v) }
+}
+
+/// The boxed list index behind the element an event came from.
+pub fn event_index(args: u64) -> Option<u64> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let src = get(args, winda.api.ROUTED_EVENT_ARGS, winda.api.ROUTED_EVENT_ARGS_GET_ORIGINAL_SOURCE)
+    if src == 0 { return .None }
+    let d = get(src, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_DATA_CONTEXT)
+    let r = unbox_index(d)
+    winda.sys.release(d)
+    winda.sys.release(src)
+    r
+}
+
+/// Turns a picture into an `ImageSource` and frees its pixels.
+pub fn image_source(p: winda.shell.Picture) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let f = winda.sys.factory("Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap", winda.api.WRITEABLE_BITMAP_FACTORY) ?? 0
+    let cell = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Com.c4(winda.sys.slot(f, 6), f, p.w.to_u64(), p.h.to_u64(), cell)
+    let bmp = winda.sys.r64(cell)
+    winda.sys.release(f)
+    let buf = winda.sys.get(bmp, 6) ?? 0
+    let raw = winda.sys.cast(buf, "905a0fef-bc53-11df-8c49-001e4fc686da") ?? 0
+    if raw != 0 {
+        let dst = winda.sys.get(raw, 3) ?? 0
+        let n = p.w.to_u64() * p.h.to_u64() * 4
+        if dst != 0 { let _ = winda.sys.Api.copy(dst, p.bits, n) }
+    }
+    winda.sys.release(raw)
+    winda.sys.release(buf)
+    winda.sys.Api.free(cell)
+    winda.sys.Api.free(p.bits)
+    let src = winda.sys.cast(bmp, "6c2038f6-d6d5-55e9-9b9e-082f12dbff60") ?? 0
+    winda.sys.release(bmp)
+    src
+}

@@ -1,0 +1,265 @@
+/// Win32 and WinRT functions, raw memory access and COM calls. Addresses are plain `u64` values.
+namespace winda.sys
+
+@target(os: "windows")
+pub shareable extern service Api {
+    fn calloc(n: u64, size: u64) -> u64 = "calloc"
+    fn free(p: u64) = "free"
+    fn copy(dst: u64, src: u64, n: u64) -> u64 = "memcpy"
+    fn log(fd: i32, s: [u8]) -> i32 = "_write"
+    fn wide_len(s: u64) -> i32 = "lstrlenW"
+    fn key_state(vk: i32) -> i16 = "GetKeyState"
+    fn ui_language() -> u16 = "GetUserDefaultUILanguage"
+    fn command_line() -> u64 = "GetCommandLineW"
+    fn window_dpi(hwnd: u64) -> u32 = "GetDpiForWindow"
+    fn popup_new() -> u64 = "CreatePopupMenu"
+    fn popup_free(m: u64) -> i32 = "DestroyMenu"
+    fn popup_default(m: u64, by_pos: u32, flags: u32) -> u32 = "GetMenuDefaultItem"
+    fn popup_insert(m: u64, at: u32, flags: u32, id: u64, text: u64) -> i32 = "InsertMenuW"
+    fn hook_on(hwnd: u64, proc: u64, id: u64, data: u64) -> i32 = "SetWindowSubclass"
+    fn hook_off(hwnd: u64, proc: u64, id: u64) -> i32 = "RemoveWindowSubclass"
+    fn hook_next(hwnd: u64, msg: u32, w: u64, l: u64) -> u64 = "DefSubclassProc"
+    fn window_new(ex: u32, class: u64, name: u64, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, module: u64, data: u64) -> u64 = "CreateWindowExW"
+    fn window_free(hwnd: u64) -> i32 = "DestroyWindow"
+    fn window_place(hwnd: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn assoc(flags: u32, what: u32, name: u64, extra: u64, out: u64, n: u64) -> i32 = "AssocQueryStringW"
+    fn stream_open(path: u64, mode: u32, attrs: u32, create: i32, template: u64, out: u64) -> i32 = "SHCreateStreamOnFileEx"
+    fn window_at(p: u64) -> u64 = "WindowFromPoint"
+    fn window_top(hwnd: u64, how: u32) -> u64 = "GetAncestor"
+    fn window_front(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn mark_set(hwnd: u64, name: u64, v: u64) -> i32 = "SetPropW"
+    fn mark_get(hwnd: u64, name: u64) -> u64 = "GetPropW"
+    fn send(hwnd: u64, msg: u32, w: u64, l: u64, flags: u32, ms: u32, out: u64) -> u64 = "SendMessageTimeoutW"
+    fn shell_settings(state: u64, mask: u32, set: i32) = "SHGetSetSettings"
+    fn reg_set(root: u64, sub: u64, name: u64, kind: u32, data: u64, n: u32) -> i32 = "RegSetKeyValueW"
+    fn post(hwnd: u64, msg: u32, w: u64, l: u64) -> i32 = "PostMessageW"
+    fn on_crash(first: u32, f: u64) -> u64 = "AddVectoredExceptionHandler"
+    fn stack(skip: u32, n: u32, out: u64, hash: u64) -> u16 = "RtlCaptureStackBackTrace"
+    fn module_of(flags: u32, at: u64, out: u64) -> i32 = "GetModuleHandleExW"
+    fn file_new(path: u64, how: i32, mode: i32) -> i32 = "_wopen"
+    fn popup_track(m: u64, flags: u32, x: i32, y: i32, hwnd: u64, params: u64) -> i32 = "TrackPopupMenuEx"
+    fn popup_count(m: u64) -> i32 = "GetMenuItemCount"
+    fn popup_item(m: u64, i: u32, by_pos: i32, info: u64) -> i32 = "GetMenuItemInfoW"
+    fn ole_initialize(reserved: u64) -> i32 = "OleInitialize"
+    fn drag(hwnd: u64, data: u64, source: u64, effects: u32, out: u64) -> i32 = "SHDoDragDrop"
+    fn thread_new(safety: u64, stack: u64, f: u64, arg: u64, flags: u32, id: u64) -> u64 = "CreateThread"
+    fn thread_wait(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn handle_close(h: u64) -> i32 = "CloseHandle"
+    fn thread_id() -> u32 = "GetCurrentThreadId"
+    fn thread_info(id: u32, out: u64) -> i32 = "GetGUIThreadInfo"
+    fn sleep(ms: u32) = "Sleep"
+    fn key_now(vk: i32) -> i16 = "GetAsyncKeyState"
+    fn metric(i: i32) -> i32 = "GetSystemMetrics"
+    fn format_named(name: u64) -> u32 = "RegisterClipboardFormatW"
+    fn global_new(flags: u32, n: u64) -> u64 = "GlobalAlloc"
+    fn global_free(p: u64) -> u64 = "GlobalFree"
+    fn drop_register(hwnd: u64, target: u64) -> i32 = "RegisterDragDrop"
+    fn drop_revoke(hwnd: u64) -> i32 = "RevokeDragDrop"
+    fn to_client(hwnd: u64, p: u64) -> i32 = "ScreenToClient"
+    fn cursor_pos(p: u64) -> i32 = "GetCursorPos"
+    fn clipboard_has(format: u32) -> i32 = "IsClipboardFormatAvailable"
+    fn gdi_info(h: u64, n: i32, out: u64) -> i32 = "GetObjectW"
+    fn image_load(module: u64, name: u64, kind: u32, w: i32, h: i32, flags: u32) -> u64 = "LoadImageW"
+    fn icon_info(icon: u64, out: u64) -> i32 = "GetIconInfo"
+    fn icon_free(icon: u64) -> i32 = "DestroyIcon"
+    fn gdi_free(h: u64) -> i32 = "DeleteObject"
+    fn dc_get(hwnd: u64) -> u64 = "GetDC"
+    fn font_new(h: i32, w: i32, turn: i32, tilt: i32, weight: i32, italic: u32, under: u32, strike: u32, charset: u32, out: u32, clip: u32, quality: u32, pitch: u32, face: u64) -> u64 = "CreateFontW"
+    fn dc_use(dc: u64, obj: u64) -> u64 = "SelectObject"
+    fn text_size(dc: u64, s: u64, n: i32, out: u64) -> i32 = "GetTextExtentPoint32W"
+    fn dc_free(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn dib_bits(dc: u64, bmp: u64, start: u32, lines: u32, bits: u64, info: u64, usage: u32) -> i32 = "GetDIBits"
+    fn compare_names(a: u64, b: u64) -> i32 = "StrCmpLogicalW"
+    fn execute(hwnd: u64, verb: u64, file: u64, params: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
+    fn co_free(p: u64) = "CoTaskMemFree"
+    fn co_create(clsid: u64, outer: u64, ctx: u32, iid: u64, out: u64) -> i32 = "CoCreateInstance"
+    fn variant_clear(p: u64) -> i32 = "PropVariantClear"
+    fn format_property(key: u64, value: u64, flags: u32, out: u64) -> i32 = "PSFormatForDisplayAlloc"
+    fn item_from_name(name: u64, ctx: u64, iid: u64, out: u64) -> i32 = "SHCreateItemFromParsingName"
+    fn item_in(parent: u64, name: u64, ctx: u64, iid: u64, out: u64) -> i32 = "SHCreateItemFromRelativeName"
+    fn id_of(item: u64, out: u64) -> i32 = "SHGetIDListFromObject"
+    fn view_bag(id: u64, name: u64, flags: u32, iid: u64, out: u64) -> i32 = "SHGetViewStatePropertyBag"
+    fn array_from_ids(n: u32, ids: u64, out: u64) -> i32 = "SHCreateShellItemArrayFromIDLists"
+    fn file_info(path: u64, attrs: u32, out: u64, size: u32, flags: u32) -> u64 = "SHGetFileInfoW"
+    fn watch_open(path: u64, subtree: i32, filter: u32) -> u64 = "FindFirstChangeNotificationW"
+    fn watch_next(h: u64) -> i32 = "FindNextChangeNotification"
+    fn watch_close(h: u64) -> i32 = "FindCloseChangeNotification"
+    fn module_path(module: u64, out: u64, n: u32) -> u32 = "GetModuleFileNameW"
+    fn wait(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn load_library(name: u64, file: u64, flags: u32) -> u64 = "LoadLibraryExW"
+    fn get_proc(module: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn reg_open(root: u64, name: u64, opts: u32, access: u32, out: u64) -> i32 = "RegOpenKeyExW"
+    fn reg_name(key: u64, i: u32, name: u64, n: u64, r: u64, c: u64, cn: u64, t: u64) -> i32 = "RegEnumKeyExW"
+    fn reg_value(key: u64, sub: u64, name: u64, flags: u32, kind: u64, out: u64, n: u64) -> i32 = "RegGetValueW"
+    fn reg_close(key: u64) -> i32 = "RegCloseKey"
+    fn file_open(path: u64, how: i32) -> i32 = "_wopen"
+    fn file_read(fd: i32, mut out: [u8]) -> i32 = "_read"
+    fn file_close(fd: i32) -> i32 = "_close"
+    fn now(out: u64) = "GetSystemTimeAsFileTime"
+    fn local_time(utc: u64, out: u64) -> i32 = "FileTimeToLocalFileTime"
+    fn last_error() -> u32 = "GetLastError"
+    fn to_wide(cp: u32, flags: u32, s: [u8], out: u64, cap: i32) -> i32 = "MultiByteToWideChar"
+    fn to_utf8(cp: u32, flags: u32, s: u64, n: i32, mut out: [u8], def: u64, used: u64) -> i32 = "WideCharToMultiByte"
+    fn ro_initialize(kind: u32) -> i32 = "RoInitialize"
+    fn ro_factory(class: u64, iid: u64, out: u64) -> i32 = "RoGetActivationFactory"
+    fn ro_activate(class: u64, out: u64) -> i32 = "RoActivateInstance"
+    fn hstring_new(s: u64, n: u32, out: u64) -> i32 = "WindowsCreateString"
+    fn hstring_free(h: u64) -> i32 = "WindowsDeleteString"
+    fn hstring_raw(h: u64, mut n: u32) -> u64 = "WindowsGetStringRawBuffer"
+}
+
+/// Calls through a function pointer. Every COM argument that is not a float fits a 64-bit register.
+@target(os: "windows")
+pub shareable extern service Com {
+    @indirect fn c1(f: u64, a: u64) -> i32
+    @indirect fn c2(f: u64, a: u64, b: u64) -> i32
+    @indirect fn c3(f: u64, a: u64, b: u64, c: u64) -> i32
+    @indirect fn c4(f: u64, a: u64, b: u64, c: u64, d: u64) -> i32
+    @indirect fn c5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32
+    @indirect fn c6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> i32
+    @indirect fn cd(f: u64, a: u64, x: f64) -> i32
+}
+
+/// A failed COM or Win32 call.
+@derive(Copy, Eq, Show)
+pub struct ComError { hr: i32, at: u32 }
+
+pub fn r64(p: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(p).read() }
+pub fn w64(p: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(p).write(v) }
+pub fn r32(p: u64) -> u32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(p).read() }
+pub fn w32(p: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(p).write(v) }
+pub fn w16(p: u64, v: u16) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u16>(p).write(v) }
+pub fn w8(p: u64, v: u8) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u8>(p).write(v) }
+
+/// Address of method `slot` of COM object `obj`.
+pub fn slot(obj: u64, n: u64) -> u64 needs { std.Unsafe } { r64(r64(obj) + n * 8) }
+
+pub fn ok(hr: i32, at: u32) fails { ComError } { if hr < 0 { fail ComError { hr, at } } }
+
+/// NUL-terminated UTF-16 copy of `s`; the caller frees it.
+pub fn wide(s: str) -> u64 needs { Api } {
+    let p = Api.calloc(s.len() + 1, 2)
+    if s.len() > 0 { let _ = Api.to_wide(65001, 0, s, p, s.len().to_i32()) }
+    p
+}
+
+/// An `HSTRING` holding `s`; the caller frees it with `Api.hstring_free`.
+pub fn hstring(s: str) -> u64 needs { std.Unsafe, Api } {
+    if s.len() == 0 { return 0 }
+    let p = Api.calloc(s.len() + 1, 2)
+    let n = Api.to_wide(65001, 0, s, p, s.len().to_i32())
+    let cell = Api.calloc(1, 8)
+    let _ = Api.hstring_new(p, n.to_u32(), cell)
+    let h = r64(cell)
+    Api.free(cell)
+    Api.free(p)
+    h
+}
+
+/// Writes the GUID text `8-4-4-4-12` as its 16 bytes in memory order.
+pub fn guid(s: str) -> u64 needs { std.Unsafe, Api } {
+    let p = Api.calloc(1, 16)
+    let order: [u64; 16] = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15]
+    let k: u64 = 0
+    let i: u64 = 0
+    while k < 16 {
+        if s.byte(i) == '-' { i += 1 }
+        w8(p + order[k], hex(s.byte(i)) * 16 + hex(s.byte(i + 1)))
+        i += 2
+        k += 1
+    }
+    p
+}
+
+priv fn hex(c: u8) -> u8 { if c <= '9' { c - '0' } else { (c | 32) - 'a' + 10 } }
+
+/// Calls a method whose only argument is an out pointer and returns what it wrote.
+pub fn get(obj: u64, n: u64) -> u64 needs { std.Unsafe, Api, Com } fails { ComError } {
+    let cell = Api.calloc(1, 16)
+    let hr = Com.c2(slot(obj, n), obj, cell)
+    let v = r64(cell)
+    Api.free(cell)
+    ok(hr, n.to_u32())?
+    v
+}
+
+/// Like [[get]], with one argument before the out pointer.
+pub fn get1(obj: u64, n: u64, a: u64) -> u64 needs { std.Unsafe, Api, Com } fails { ComError } {
+    let cell = Api.calloc(1, 16)
+    let hr = Com.c3(slot(obj, n), obj, a, cell)
+    let v = r64(cell)
+    Api.free(cell)
+    ok(hr, n.to_u32())?
+    v
+}
+
+pub fn put(obj: u64, n: u64, a: u64) needs { std.Unsafe, Com } fails { ComError } {
+    ok(Com.c2(slot(obj, n), obj, a), n.to_u32())?
+}
+
+pub fn call(obj: u64, n: u64) needs { std.Unsafe, Com } fails { ComError } {
+    ok(Com.c1(slot(obj, n), obj), n.to_u32())?
+}
+
+/// `QueryInterface`.
+pub fn cast(obj: u64, iid: str) -> u64 needs { std.Unsafe, Api, Com } fails { ComError } {
+    let g = guid(iid)
+    defer Api.free(g)
+    get1(obj, 0, g)?
+}
+
+pub fn release(obj: u64) needs { std.Unsafe, Com } { if obj != 0 { let _ = Com.c1(slot(obj, 2), obj) } }
+
+/// Activation factory of a WinRT class, as interface `iid`.
+pub fn factory(class: str, iid: str) -> u64 needs { std.Unsafe, Api } fails { ComError } {
+    let h = hstring(class)
+    let g = guid(iid)
+    let cell = Api.calloc(1, 8)
+    let hr = Api.ro_factory(h, g, cell)
+    let v = r64(cell)
+    Api.free(cell)
+    Api.free(g)
+    let _ = Api.hstring_free(h)
+    ok(hr, 1000)?
+    v
+}
+
+/// New instance of a WinRT class with a default constructor.
+pub fn activate(class: str) -> u64 needs { std.Unsafe, Api } fails { ComError } {
+    let h = hstring(class)
+    let cell = Api.calloc(1, 8)
+    let hr = Api.ro_activate(h, cell)
+    let v = r64(cell)
+    Api.free(cell)
+    let _ = Api.hstring_free(h)
+    ok(hr, 1001)?
+    v
+}
+
+/// The text of a NUL-terminated UTF-16 string.
+pub fn text(p: u64) -> str needs { Api } { if p == 0 { "" } else { text_n(p, Api.wide_len(p)) } }
+
+pub fn text_n(p: u64, n: i32) -> str needs { Api } {
+    if p == 0 || n <= 0 { return "" }
+    let b = Vec.filled<u8>(n.to_u64() * 3, 0)
+    let got = Api.to_utf8(65001, 0, p, n, mut b, 0, 0)
+    b.truncate(got.to_u64())
+    std.text.from_utf8(b) ?? ""
+}
+
+/// Like [[text]], and frees `p` with `CoTaskMemFree`.
+pub fn text_owned(p: u64) -> str needs { Api } {
+    let s = text(p)
+    if p != 0 { Api.co_free(p) }
+    s
+}
+
+/// The text of an `HSTRING`, which it frees.
+pub fn text_h(h: u64) -> str needs { Api } {
+    if h == 0 { return "" }
+    let n: u32 = 0
+    let p = Api.hstring_raw(h, mut n)
+    let s = text_n(p, n.to_i32())
+    let _ = Api.hstring_free(h)
+    s
+}
