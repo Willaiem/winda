@@ -77,7 +77,7 @@ pub fn separator() -> str { "<Border Width=\"1\" Height=\"32\" Background=\"{The
 
 pub fn window(pl: bool, dark: bool) -> str {
     let light_colors = colors("#1A058CFF", "#33058CFF", "#FFFFFF", "#C2C9D9", "#4C607A", "#6D6D6D", "#F1F1F1", "#F7F7F7", "#1E395B")
-    let dark_colors = colors("#4D4D4D", "#777777", "#191919", "#2B2B2B", "#DEDEDE", "#DEDEDE", "#383838", "#2B2B2B", "#FFFFFF")
+    let dark_colors = colors("#4D4D4D", "#505050", "#191919", "#2B2B2B", "#DEDEDE", "#DEDEDE", "#383838", "#2B2B2B", "#FFFFFF")
     let rows = row_style("Row", "21", "RowOn").replace("Property=\"UseSystemFocusVisuals\" Value=\"False\"", "Property=\"UseSystemFocusVisuals\" Value=\"True\"").replace("<Setter Property=\"Template\">", "<Setter Property=\"CornerRadius\" Value=\"1\"/><Setter Property=\"FocusVisualMargin\" Value=\"0,1,0,-2\"/><Setter Property=\"FocusVisualPrimaryBrush\" Value=\"{ThemeResource RowEdge}\"/><Setter Property=\"FocusVisualPrimaryThickness\" Value=\"1\"/><Setter Property=\"FocusVisualSecondaryThickness\" Value=\"0\"/><Setter Property=\"Template\">")
     // File Explorer's rows have a highlight of 22 pixels, 1 pixel lower, that overlaps the next one, and their grey text turns dark.
     rows = rows.replace("CornerRadius=\"0\" Margin=\"0\"", "CornerRadius=\"1\" Margin=\"0,1,0,-2\"").replace("x:Name=\"ContentPresenter\"", "x:Name=\"ContentPresenter\" Foreground=\"{ThemeResource Dim}\"")
@@ -120,7 +120,7 @@ pub fn window(pl: bool, dark: bool) -> str {
     let large_tip = tr(pl, "Display items by using large thumbnails.", "Wyświetl elementy przy użyciu dużych miniatur.")
     """
     <Grid x:Name="Root" Background="Transparent"><Grid.Resources><ResourceDictionary>
-      <ResourceDictionary.ThemeDictionaries><ResourceDictionary x:Key="Light"><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="RowEdge" Color="#33058CFF"/>$light_colors</ResourceDictionary><ResourceDictionary x:Key="Dark"><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="RowEdge" Color="#919191"/>$dark_colors</ResourceDictionary></ResourceDictionary.ThemeDictionaries>
+      <ResourceDictionary.ThemeDictionaries><ResourceDictionary x:Key="Light"><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="RowEdge" Color="#33058CFF"/>$light_colors</ResourceDictionary><ResourceDictionary x:Key="Dark"><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="RowEdge" Color="#29FFFFFF"/>$dark_colors</ResourceDictionary></ResourceDictionary.ThemeDictionaries>
       <Style x:Key="Cmd" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/><Setter Property="Height" Value="34"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="CornerRadius" Value="4"/></Style>
       <Style x:Key="Crumb" TargetType="Button" BasedOn="{StaticResource Cmd}"><Setter Property="Height" Value="24"/><Setter Property="FontSize" Value="14"/></Style>
       $rows $nav_rows $home_rows $tiles
@@ -211,8 +211,8 @@ pub fn tile_look(mode: u64, dark: bool) -> str {
         x = x.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters><Setter Target=\"ContentPresenter.Foreground\" Value=\"${if dark { "#DEDEDE" } else { "#232323" }}\"/>")
     }
     x = x.replace("Property=\"UseSystemFocusVisuals\" Value=\"False\"", "Property=\"UseSystemFocusVisuals\" Value=\"True\"")
-    x = x.replace("<Setter Property=\"Template\">", "<Setter Property=\"CornerRadius\" Value=\"1\"/><Setter Property=\"FocusVisualMargin\" Value=\"$edge\"/><Setter Property=\"FocusVisualPrimaryBrush\" Value=\"#33058CFF\"/><Setter Property=\"FocusVisualPrimaryThickness\" Value=\"1\"/><Setter Property=\"FocusVisualSecondaryThickness\" Value=\"0\"/><Setter Property=\"Template\">")
-    x.replace("x:Key=\"Tile\" ", "").replace("{ThemeResource RowHover}", if dark { "#4D4D4D" } else { "#1A058CFF" }).replace("{ThemeResource RowOn}", if dark { "#777777" } else { "#33058CFF" })
+    x = x.replace("<Setter Property=\"Template\">", "<Setter Property=\"CornerRadius\" Value=\"1\"/><Setter Property=\"FocusVisualMargin\" Value=\"$edge\"/><Setter Property=\"FocusVisualPrimaryBrush\" Value=\"${if dark { "#29FFFFFF" } else { "#33058CFF" }}\"/><Setter Property=\"FocusVisualPrimaryThickness\" Value=\"1\"/><Setter Property=\"FocusVisualSecondaryThickness\" Value=\"0\"/><Setter Property=\"Template\">")
+    x.replace("x:Key=\"Tile\" ", "").replace("{ThemeResource RowHover}", if dark { "#4D4D4D" } else { "#1A058CFF" }).replace("{ThemeResource RowOn}", if dark { "#505050" } else { "#33058CFF" })
 }
 
 pub fn tile(mode: u64, dark: bool) -> str {
