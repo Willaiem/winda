@@ -1376,6 +1376,28 @@ priv fn cut_names(mut s: State) needs { std.Unsafe, Os } {
     let _ = winda.sys.Api.dc_free(0, dc)
 }
 
+/// The width of the longest name as GDI draws it.
+priv fn longest_name(s: State) -> f64 needs { std.Unsafe, Os } {
+    let dc = winda.sys.Api.dc_get(0)
+    let face = winda.sys.wide("Segoe UI")
+    let font = winda.sys.Api.font_new(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face)
+    winda.sys.Api.free(face)
+    let old = winda.sys.Api.dc_use(dc, font)
+    let cell = winda.sys.Api.calloc(1, 8)
+    let long: u64 = 0
+    for n in 0..s.items.len() {
+        let w = winda.sys.wide(shown_name(s, n))
+        let _ = winda.sys.Api.text_size(dc, w, winda.sys.Api.wide_len(w), cell)
+        winda.sys.Api.free(w)
+        long = std.num.max(long, winda.sys.r32(cell).to_u64())
+    }
+    winda.sys.Api.free(cell)
+    let _ = winda.sys.Api.dc_use(dc, old)
+    let _ = winda.sys.Api.gdi_free(font)
+    let _ = winda.sys.Api.dc_free(0, dc)
+    long.to_f64()
+}
+
 /// Works out the columns and row heights of an icon view for the width there is.
 priv fn place_rows(mut s: State) needs { std.Unsafe, Os } {
     s.tall = []
@@ -1491,13 +1513,23 @@ priv fn layout(mut s: State) needs { std.Unsafe, Os } {
         let tpl = winda.ui.load(winda.view.tile(m, s.dark)) ?? 0
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEM_TEMPLATE, tpl)
         winda.sys.release(tpl)
+        let look = winda.ui.load(winda.view.tile_look(m, s.dark)) ?? 0
+        let style = winda.sys.cast(look, "65e1d164-572f-5b0e-a80f-9c02441fac49") ?? 0
+        winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEM_CONTAINER_STYLE, style)
+        winda.sys.release(style)
+        winda.sys.release(look)
         let flow = winda.ui.load("<ItemsPanelTemplate>${if m == CONTENT { "<ItemsStackPanel Margin=\"0,2,0,0\"/>" } else if uneven(s) { "<VariableSizedWrapGrid Orientation=\"Horizontal\" ItemHeight=\"1\" ItemWidth=\"76\" Margin=\"${match m { 0 => "-1", 1 => "-4", _ => "-2" }},0,0,0\"/>" } else if m == LIST { "<ItemsWrapGrid Orientation=\"Vertical\"/>" } else { "<ItemsWrapGrid Orientation=\"Horizontal\" GroupPadding=\"0,0,0,2\" Margin=\"${match m { 0 => "-1", 1 => "-4", 2 => "-2", _ => "0" }},0,0,0\"/>" }}</ItemsPanelTemplate>") ?? 0
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEMS_PANEL, flow)
         winda.sys.release(flow)
+        // Columns that scroll sideways need no room at the bottom.
+        let c = winda.sys.Api.calloc(4, 8)
+        std.ffi.MutPtr.from_raw<f64>(c).write(14.0)
+        std.ffi.MutPtr.from_raw<f64>(c + 8).write(5.0)
+        std.ffi.MutPtr.from_raw<f64>(c + 24).write(if m == LIST { 0.0 } else { 24.0 })
+        winda.ui.set(s.tiles, winda.api.CONTROL, winda.api.CONTROL_PUT_PADDING, c)
+        winda.sys.Api.free(c)
         // All columns of the list are as wide as the longest name.
-        let long: u64 = 0
-        for e in s.items { long = std.num.max(long, utf16_len(e.name)) }
-        s.list_w = std.num.min(long.to_f64() * 6.6 + 64.0, 428.0)
+        if m == LIST { s.list_w = longest_name(s) + 66.0 }
     }
     let on_brush = if s.dark { "#4D4D4D" } else { "#E6F3FF" }
     for p in [("ToDetails", d), ("ToLarge", mode(s) == LARGE)] {
@@ -2340,7 +2372,14 @@ priv fn context(mut s: State, args: u64) needs { std.Unsafe, Os } {
         if n < s.items.len() && !selected(s).contains(n) { select(mut s, [n]); status(s) }
     } else { select(mut s, []); status(s) }
     if winda.shell.old_menus() {
-        if args == 0 { s.menu_at = on_screen(s, key_point(s)) }
+        // The menu takes a while to build, and the pointer may move on until then.
+        s.menu_at = if args == 0 { on_screen(s, key_point(s)) } else {
+            let c = winda.sys.Api.calloc(1, 8)
+            let _ = winda.sys.Api.cursor_pos(c)
+            let at = winda.sys.r64(c)
+            winda.sys.Api.free(c)
+            at
+        }
         s.classic = 2
         return
     }
@@ -2637,7 +2676,7 @@ priv fn launch(file: str, params: str) needs { std.Unsafe, Os } {
 }
 
 /// What File Explorer adds to the classic menu of the open folder.
-pub fn menu_extra(s: State) -> Vec<winda.shell.Extra> needs { std.Unsafe, Os } {
+pub fn menu_extra(mut s: State) -> Vec<winda.shell.Extra> needs { std.Unsafe, Os } {
     let out: Vec<winda.shell.Extra> = []
     if selected(s).len() > 0 { return out }
     let m = mode(s)
@@ -2654,7 +2693,14 @@ pub fn menu_extra(s: State) -> Vec<winda.shell.Extra> needs { std.Unsafe, Os } {
     out.push(extra(0, t(s, "Refresh", "Odśwież"), REFRESH, false))
     out.push(extra(0, "", 0, false))
     out.push(winda.shell.Extra { depth: 0, text: t(s, "Paste", "Wklej"), id: PASTE, on: false, gray: !can_paste(s) })
-    out.push(extra(0, "", 0, false))
+    if winda.shell.command(winda.shell.UNDO, []) is .Some(c) {
+        winda.sys.release(c.com)
+        out.push(extra(0, "${if c.title == "" { t(s, "Undo", "Cofnij") } else { c.title }}\tCtrl+Z", UNDO, false))
+    }
+    // The shell's menu has the commands of packaged apps, such as Terminal, only once they are loaded.
+    for c in s.commands { winda.sys.release(c) }
+    s.commands = []
+    for c in app_commands(mut s, []) { if c.title == "" { continue } }
     out
 }
 
@@ -3250,7 +3296,7 @@ pub fn drop_place(mut s: State, at: u64, keys: u64) -> (u64, u64) needs { std.Un
 
 /// Marks the row that a drop would go to, and takes over its element.
 priv fn drop_mark(mut s: State, row: u64) needs { std.Unsafe, Os } {
-    for p in [(s.drop_row, "Transparent"), (row, if s.dark { "#4D4D4D" } else { "#33058CFF" })] {
+    for p in [(s.drop_row, "Transparent"), (row, if s.dark { "#4D4D4D" } else { "#CDE8FF" })] {
         if p.0 == 0 { continue }
         let c = winda.ui.load("<SolidColorBrush Color=\"${p.1}\"/>") ?? 0
         let br = winda.sys.cast(c, "2de3cb83-1329-5679-88f8-c822bc5442cb") ?? 0

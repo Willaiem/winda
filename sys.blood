@@ -15,6 +15,7 @@ pub shareable extern service Api {
     fn popup_new() -> u64 = "CreatePopupMenu"
     fn popup_free(m: u64) -> i32 = "DestroyMenu"
     fn popup_default(m: u64, by_pos: u32, flags: u32) -> u32 = "GetMenuDefaultItem"
+    fn popup_no_default(m: u64, item: u32, by_pos: u32) -> i32 = "SetMenuDefaultItem"
     fn popup_insert(m: u64, at: u32, flags: u32, id: u64, text: u64) -> i32 = "InsertMenuW"
     fn hook_on(hwnd: u64, proc: u64, id: u64, data: u64) -> i32 = "SetWindowSubclass"
     fn hook_off(hwnd: u64, proc: u64, id: u64) -> i32 = "RemoveWindowSubclass"

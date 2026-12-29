@@ -715,6 +715,8 @@ pub fn classic_menu(folder: u64, items: Vec<u64>, extra: Vec<Extra>, rename: u64
     defer drop_popup(pop)
     // Explore, and CMF_CANRENAME for a single item.
     winda.sys.ok(winda.sys.Com.c6(winda.sys.slot(menu, 3), menu, pop, 0, 1, 0x7FFF, if items.len() == 1 { 0x14 } else { 4 }), 2004)?
+    // Only the menu of a file has a bold entry.
+    if items.len() == 0 { let _ = winda.sys.Api.popup_no_default(pop, 0xFFFFFFFF, 0) }
     let place: u32 = 0
     let sub: u64 = 0
     let sub_at: u32 = 0

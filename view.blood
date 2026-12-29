@@ -33,7 +33,7 @@ priv fn row_style(key: str, height: str, on: str) -> str {
     <VisualState x:Name="PointerOverSelected"><VisualState.Setters><Setter Target="Fill.Background" Value="{ThemeResource $on}"/></VisualState.Setters></VisualState>
     <VisualState x:Name="PressedSelected"><VisualState.Setters><Setter Target="Fill.Background" Value="{ThemeResource $on}"/></VisualState.Setters></VisualState>
     </VisualStateGroup></VisualStateManager.VisualStateGroups>
-    <Border CornerRadius="0" Margin="0" Background="{TemplateBinding Background}"/><Border x:Name="Fill" CornerRadius="0" Margin="0"/><ContentPresenter x:Name="ContentPresenter" Margin="0" ContentTransitions="{TemplateBinding ContentTransitions}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/></Grid>
+    <Border x:Name="Fill" CornerRadius="0" Margin="0"/><Border CornerRadius="0" Margin="0" Background="{TemplateBinding Background}"/><ContentPresenter x:Name="ContentPresenter" Margin="0" ContentTransitions="{TemplateBinding ContentTransitions}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/></Grid>
     </ControlTemplate></Setter.Value></Setter></Style>
     """
 }
@@ -202,19 +202,32 @@ priv fn pill(name: str, glyph: str, text: str) -> str {
 pub fn art(name: str, dark: bool) -> str { icon(name, dark).replace("Width=\"16\" Height=\"16\"", "Height=\"104\" Stretch=\"Uniform\"") }
 
 /// The template of one item in every view but Details. Its children are the picture, the name, and for the last two views the type, size and date.
+/// The look of a file in every view but Details: File Explorer leaves gaps around the highlight, and grey text turns dark in it.
+pub fn tile_look(mode: u64, dark: bool) -> str {
+    let edge = match mode { 0 | 1 => "4,1,3,0", 2 => "2,1,1,0", 3 => "0,1,1,0", 4 => "0,1,10,0", 7 => "0,-1,0,0", _ => "0,1,4,3" }
+    let x = tile_style().replace("CornerRadius=\"0\" Margin=\"0\"", "CornerRadius=\"1\" Margin=\"$edge\"")
+    x = x.replace("x:Name=\"ContentPresenter\"", "x:Name=\"ContentPresenter\" Foreground=\"${if dark { "#DEDEDE" } else { "#6D6D6D" }}\"")
+    for name in ["Selected", "PointerOverSelected", "PressedSelected"] {
+        x = x.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters><Setter Target=\"ContentPresenter.Foreground\" Value=\"${if dark { "#DEDEDE" } else { "#232323" }}\"/>")
+    }
+    x = x.replace("Property=\"UseSystemFocusVisuals\" Value=\"False\"", "Property=\"UseSystemFocusVisuals\" Value=\"True\"")
+    x = x.replace("<Setter Property=\"Template\">", "<Setter Property=\"CornerRadius\" Value=\"1\"/><Setter Property=\"FocusVisualMargin\" Value=\"$edge\"/><Setter Property=\"FocusVisualPrimaryBrush\" Value=\"#33058CFF\"/><Setter Property=\"FocusVisualPrimaryThickness\" Value=\"1\"/><Setter Property=\"FocusVisualSecondaryThickness\" Value=\"0\"/><Setter Property=\"Template\">")
+    x.replace("x:Key=\"Tile\" ", "").replace("{ThemeResource RowHover}", if dark { "#4D4D4D" } else { "#1A058CFF" }).replace("{ThemeResource RowOn}", if dark { "#777777" } else { "#33058CFF" })
+}
+
 pub fn tile(mode: u64, dark: bool) -> str {
     let dim = if dark { "#DEDEDE" } else { "#6D6D6D" }
     let small = "FontFamily=\"Segoe UI\" FontSize=\"12\" TextTrimming=\"CharacterEllipsis\""
     let inner = match mode {
         0 | 1 | 2 => "<StackPanel Padding=\"4,3\"><Image Stretch=\"Uniform\" Margin=\"0,-1,0,1\"/><TextBlock $small Margin=\"1,-1,-1,0\" LineHeight=\"15\" LineStackingStrategy=\"BlockLineHeight\" TextAlignment=\"Center\" TextWrapping=\"Wrap\" MaxLines=\"4\"/></StackPanel>"
-        3 | 4 => "<Grid Height=\"21\"><Image Width=\"16\" HorizontalAlignment=\"Left\" Margin=\"32,0,0,0\"/><TextBlock $small Margin=\"50,0,4,0\" VerticalAlignment=\"Center\"/></Grid>"
-        6 => "<Grid Height=\"56\" Margin=\"0,-1,0,1\"><Image Width=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,0,0,0\"/><TextBlock $small Margin=\"57,3,4,0\"/><TextBlock $small Foreground=\"$dim\" Margin=\"57,19,4,0\"/><TextBlock $small Foreground=\"$dim\" Margin=\"57,35,4,0\"/></Grid>"
-        9 => "<Grid Height=\"56\"><Image Width=\"48\" Height=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,2,0,-2\"/><TextBlock $small Margin=\"57,5,0,0\"/><TextBlock $small Foreground=\"$dim\" Margin=\"57,36,0,0\"/><Grid Margin=\"57,22,0,0\" Width=\"189\" Height=\"13\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Left\" Background=\"#E6E6E6\" BorderBrush=\"#BCBCBC\" BorderThickness=\"1\"><Border HorizontalAlignment=\"Left\" Background=\"#26A0DA\"/><Border HorizontalAlignment=\"Left\" Background=\"#DA2626\"/></Grid></Grid>"
+        3 | 4 => "<Grid Height=\"21\" Margin=\"${if mode == 4 { "0,-1,0,1" } else { "0" }}\"><Image Width=\"16\" HorizontalAlignment=\"Left\" Margin=\"${if mode == 4 { "32,1,0,-1" } else { "32,0,0,0" }}\"/><TextBlock $small Margin=\"50,0,4,0\" VerticalAlignment=\"Center\"/></Grid>"
+        6 => "<Grid Height=\"56\" Margin=\"0,-1,0,1\"><Image Width=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,0,0,0\"/><TextBlock $small Margin=\"57,3,4,0\"/><TextBlock Margin=\"57,19,4,0\" $small/><TextBlock Margin=\"57,35,4,0\" $small/></Grid>"
+        9 => "<Grid Height=\"56\"><Image Width=\"48\" Height=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,2,0,-2\"/><TextBlock $small Margin=\"57,5,0,0\"/><TextBlock Margin=\"57,36,0,0\" $small/><Grid Margin=\"57,22,0,0\" Width=\"189\" Height=\"13\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Left\" Background=\"#E6E6E6\" BorderBrush=\"#BCBCBC\" BorderThickness=\"1\"><Border HorizontalAlignment=\"Left\" Background=\"#26A0DA\"/><Border HorizontalAlignment=\"Left\" Background=\"#DA2626\"/></Grid></Grid>"
         _ => "<Grid Height=\"48\" BorderBrush=\"#20808080\" BorderThickness=\"0,0,0,1\"><Grid.ColumnDefinitions><ColumnDefinition Width=\"2*\"/><ColumnDefinition/></Grid.ColumnDefinitions><Image Width=\"32\" HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Margin=\"34,6,0,0\"/><TextBlock $small Margin=\"72,4,8,0\"/>${fact("72,25,8,0", 0, dim, small)}${fact("0,25,8,0", 1, dim, small)}${fact("0,8,8,0", 1, dim, small)}${fact("0,8,0,0", 0, dim, small).replace("Orientation=", "Width=\"300\" HorizontalAlignment=\"Right\" Orientation=")}${fact("0,25,0,0", 0, dim, small).replace("Orientation=", "Width=\"300\" HorizontalAlignment=\"Right\" Orientation=")}</Grid>".replace("FontSize=\"12\" TextTrimming=\"CharacterEllipsis\" Margin=\"72,4", "FontSize=\"15\" TextTrimming=\"CharacterEllipsis\" Margin=\"72,4")
     }
     // Names and values are plain black or white. The other lines already have their own colour.
     let ink = "CharacterEllipsis\" Foreground=\"${if dark { "#FFFFFF" } else { "#000000" }}\""
-    "<DataTemplate>${inner.replace("CharacterEllipsis\" Margin", "$ink Margin").replace("CharacterEllipsis\"/>", "$ink/>")}</DataTemplate>"
+    "<DataTemplate>${inner.replace("CharacterEllipsis\" Margin", "$ink Margin")}</DataTemplate>"
 }
 
 /// A label and its value in the Content view.
