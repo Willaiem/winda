@@ -232,7 +232,7 @@ pub fn tile(mode: u64, dark: bool) -> str {
 
 /// A label and its value in the Content view.
 priv fn fact(margin: str, col: u64, dim: str, small: str) -> str {
-    "<StackPanel Orientation=\"Horizontal\" Spacing=\"5\" Grid.Column=\"$col\" Margin=\"$margin\" VerticalAlignment=\"Top\"><TextBlock $small Foreground=\"$dim\"/><TextBlock $small/></StackPanel>"
+    "<StackPanel Orientation=\"Horizontal\" Spacing=\"5\" Grid.Column=\"$col\" Margin=\"$margin\" VerticalAlignment=\"Top\"><TextBlock $small Foreground=\"$dim\"/><TextBlock $small Foreground=\"${if dim == "#DEDEDE" { "#FFFFFF" } else { "#000000" }}\"/></StackPanel>"
 }
 
 /// `en` or `pl`, by the language Windows shows.
