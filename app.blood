@@ -239,7 +239,11 @@ pub struct State {
     short_paths: Vec<str> = []
     /// Whether the icon view has the panel for uneven rows now.
     rough: bool = false
-    grids: u64 = 0
+    /// The tile where a selection made with Shift and the arrow keys starts, and the tile the last key went to.
+    key_from: u64 = 0
+    stepped: u64 = 0
+    /// Where each row of an icon view starts.
+    tops: Vec<f64> = []
     names: u64 = 0
     rows: Vec<u64> = []
     closed: Vec<str> = []
@@ -358,7 +362,6 @@ pub fn start(mut s: State) needs { std.Unsafe, Os } fails { winda.sys.ComError }
     let tab_sizes = winda.ui.load("<ResourceDictionary><Thickness x:Key=\"TabViewItemHeaderPadding\">8,2,4,4</Thickness><x:Double x:Key=\"TabViewItemMinWidth\">100</x:Double><x:Double x:Key=\"CommandBarOverflowMaxWidth\">640</x:Double><x:Double x:Key=\"FlyoutThemeMaxWidth\">640</x:Double><x:Double x:Key=\"TabViewItemMaxWidth\">240</x:Double><x:Boolean x:Key=\"ListViewBaseItemRoundedChromeEnabled\">False</x:Boolean></ResourceDictionary>")?
     winda.ui.append(merged, winda.sys.cast(tab_sizes, winda.api.RESOURCE_DICTIONARY)?)
 
-    s.grids = winda.sys.factory("Microsoft.UI.Xaml.Controls.VariableSizedWrapGrid", winda.api.VARIABLE_SIZED_WRAP_GRID_STATICS)?
     s.names = winda.sys.factory("Microsoft.UI.Xaml.Automation.AutomationProperties", winda.api.AUTOMATION_PROPERTIES_STATICS)?
     s.win = compose("Microsoft.UI.Xaml.Window", winda.api.WINDOW_FACTORY)?
     s.root = winda.ui.load(winda.view.window(s.pl, s.dark))?
@@ -501,7 +504,7 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         23 => rename_key(mut s, args)
         24 => rename_done(mut s, true)
         25 => { let p = s.subfolders[arg].clone(); go(mut s, p) }
-        26 => { fit_crumbs(s); fit_bar(s); if mode(s) == CONTENT || mode(s) < SMALL { refill(mut s) } }
+        26 => { fit_crumbs(s); fit_bar(s); if mode(s) == CONTENT || mode(s) < SMALL { refit(mut s) } }
         27 => nav_arrows(mut s, arg == 1)
         29 => box_start(mut s, args)
         30 => box_move(mut s, args)
@@ -1006,14 +1009,39 @@ priv fn open_filter(s: State) needs { std.Unsafe, Os } {
 /// Fills every row that exists on screen again.
 priv fn refill(mut s: State) needs { std.Unsafe, Os } { place_rows(mut s); for v in views(s) { refill_one(mut s, v) } }
 
+/// Moves the tiles after a change of size. Their names and pictures stay, so a large folder keeps up.
+priv fn refit(mut s: State) needs { std.Unsafe, Os } {
+    let was = s.tall.len()
+    let across = s.across
+    let w = s.tile_w
+    place_rows(mut s)
+    if was == 0 || s.tall.len() == 0 { refill(mut s); return }
+    if s.across == across && s.tile_w == w { return }
+    let panel = winda.ui.get(s.tiles, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
+    if panel == 0 { return }
+    let kids = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    // A new panel is filled by the ticks that wait for its tiles.
+    if winda.ui.count(kids) == s.items.len() {
+        for n in 0..s.items.len() {
+            let c = winda.ui.at(kids, n)
+            seat(s, c, n)
+            winda.sys.release(c)
+        }
+    }
+    winda.sys.release(kids)
+    winda.sys.release(panel)
+}
+
+/// Puts a tile at its place in a view whose rows are not equally tall. The panel is a plain grid with one cell,
+/// since `VariableSizedWrapGrid` takes seconds to arrange a thousand tiles.
+priv fn seat(s: State, container: u64, n: u64) needs { std.Unsafe, Os } {
+    margins(container, (n % s.across).to_f64() * s.tile_w, s.tops[n / s.across], 0.0)
+}
+
 priv fn refill_one(mut s: State, view: u64) needs { std.Unsafe, Os } {
     let panel = winda.ui.get(view, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
     if panel == 0 { return }
     let kids = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
-    if s.tall.len() > 0 && view == s.tiles {
-        winda.ui.set_f(panel, winda.api.VARIABLE_SIZED_WRAP_GRID, winda.api.VARIABLE_SIZED_WRAP_GRID_PUT_ITEM_WIDTH, s.tile_w)
-        winda.ui.set(panel, winda.api.VARIABLE_SIZED_WRAP_GRID, winda.api.VARIABLE_SIZED_WRAP_GRID_PUT_MAXIMUM_ROWS_OR_COLUMNS, s.across)
-    }
     let map = winda.sys.cast(view, winda.api.ITEM_CONTAINER_MAPPING) ?? 0
     for i in 0..winda.ui.count(kids) {
         let c = winda.ui.at(kids, i)
@@ -1252,19 +1280,18 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
         let px = tile_px(mode(s))
         let m = mode(s)
         let wide = tile_width(s, m)
-        // The largest icons stay at the left of their column.
-        let own = if m == 0 { std.num.min(wide, px + 16.0) } else { wide }
+        // Icons stay at the left of their column. The part without a highlight may reach under the next one.
+        let own = if m == MEDIUM { px + 29.0 } else if m < MEDIUM { px + 16.0 } else { wide }
         winda.ui.width(r, own)
-        if m == 0 { margins(container, 0.0, 0.0, wide - own) }
+        if m <= MEDIUM { margins(container, 0.0, 0.0, wide - own) }
         // Even rows have room for two lines.
         if m <= MEDIUM && s.group == 0 && s.tall.len() == 0 { height(container, px + 36.0) }
         if s.tall.len() > 0 {
             winda.ui.text(name, s.lines[n])
             height(container, px + 6.0 + 15.0 * s.lines[n].split("\n").len().to_f64())
             winda.ui.set(container, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_VERTICAL_ALIGNMENT, 0)
-            let c = winda.sys.cast(container, winda.api.UI_ELEMENT) ?? 0
-            let _ = winda.sys.Com.c3(winda.sys.slot(s.grids, winda.api.VARIABLE_SIZED_WRAP_GRID_STATICS_SET_ROW_SPAN), s.grids, c, s.tall[n / s.across])
-            winda.sys.release(c)
+            winda.ui.set(container, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HORIZONTAL_ALIGNMENT, 0)
+            seat(s, container, n)
             let d = winda.sys.cast(container, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
             let h = winda.sys.hstring(shown_name(s, n))
             let _ = winda.sys.Com.c3(winda.sys.slot(s.names, winda.api.AUTOMATION_PROPERTIES_STATICS_SET_NAME), s.names, d, h)
@@ -1321,7 +1348,7 @@ priv fn fact(row: u64, i: u64, label: str, value: str) needs { std.Unsafe, Os } 
 
 /// How wide an item is. Columns of icons share out the space that is left in a row, unless they are grouped.
 /// Whether the rows of the icon view are as tall as their longest name. That panel makes every tile at once, so big folders use even rows.
-priv fn uneven(s: State) -> bool { mode(s) <= MEDIUM && s.group == 0 && s.items.len() <= 600 }
+priv fn uneven(s: State) -> bool { mode(s) <= MEDIUM && s.group == 0 && s.items.len() <= 3000 }
 
 /// Cuts a name into the lines File Explorer shows: at a space, or else after any letter. The fourth line keeps the rest.
 priv fn cut_name(name: str, room: u64, letters: Map<str, u64>) -> str {
@@ -1424,21 +1451,24 @@ priv fn place_rows(mut s: State) needs { std.Unsafe, Os } {
     s.tall = []
     if !uneven(s) || s.lines.len() != s.items.len() || s.items.len() == 0 { return }
     let fe = winda.api.FRAMEWORK_ELEMENT
-    let room = std.num.max(winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 14.0, 200.0)
+    let room = std.num.max(winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 13.0, 200.0)
     let view = winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
     let px = tile_px(mode(s))
-    let w = if px > 90.0 { px + 16.0 } else { px + 28.0 }
+    if mode(s) == EXTRA_LARGE { room -= 1.0 }
+    let w = least_wide(px)
     for left in [room, room - 17.0] {
         // A scroll bar takes 17.
         s.across = std.num.max((left / w).to_u64(), 1)
         s.tile_w = (left / s.across.to_f64()).to_u64().to_f64()
         s.tall = []
+        s.tops = []
         let sum: u64 = 0
         let at: u64 = 0
         while at < s.items.len() {
             let most: u64 = 1
             for i in at..std.num.min(at + s.across, s.items.len()) { most = std.num.max(most, s.lines[i].split("\n").len()) }
             let h = px.to_u64() + 6 + 15 * most
+            s.tops.push(sum.to_f64())
             s.tall.push(h)
             sum += h
             at += s.across
@@ -1447,17 +1477,21 @@ priv fn place_rows(mut s: State) needs { std.Unsafe, Os } {
     }
 }
 
+/// The narrowest column of an icon view. File Explorer fits as many as it can and spreads the rest of the width over them.
+priv fn least_wide(px: f64) -> f64 { if px > 100.0 { px + 16.0 } else if px > 90.0 { px + 10.0 } else { px + 27.0 } }
+
 priv fn tile_width(s: State, m: u64) -> f64 needs { std.Unsafe, Os } {
     let fe = winda.api.FRAMEWORK_ELEMENT
-    let room = std.num.max(winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 14.0, 200.0)
+    let room = std.num.max(winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 13.0, 200.0)
     if m == LIST { return s.list_w }
     if m == TILES { return 254.0 }
-    if m == CONTENT { return room }
+    if m == CONTENT { return room - 1.0 }
     if m == SMALL { return 309.0 }
     if s.tall.len() > 0 { return s.tile_w }
     let px = tile_px(m)
-    let w = if px > 90.0 { px + 16.0 } else { px + 28.0 }
-    if s.group != 0 { return w }
+    if m == EXTRA_LARGE { room -= 1.0 }
+    let w = least_wide(px)
+    if s.group != 0 { return if px > 90.0 { px + 16.0 } else { px + 28.0 } }
     let cols = (room / w).to_u64()
     if cols == 0 { return w }
     let rows = (s.items.len() + cols - 1) / cols
@@ -1539,7 +1573,7 @@ priv fn layout(mut s: State) needs { std.Unsafe, Os } {
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEM_CONTAINER_STYLE, style)
         winda.sys.release(style)
         winda.sys.release(look)
-        let flow = winda.ui.load("<ItemsPanelTemplate>${if m == CONTENT { "<ItemsStackPanel Margin=\"0,2,0,0\"/>" } else if uneven(s) { "<VariableSizedWrapGrid Orientation=\"Horizontal\" ItemHeight=\"1\" ItemWidth=\"76\" Margin=\"${match m { 0 => "-1", 1 => "-4", _ => "-2" }},0,0,0\"/>" } else if m == LIST { "<ItemsWrapGrid Orientation=\"Vertical\"/>" } else { "<ItemsWrapGrid Orientation=\"Horizontal\" GroupPadding=\"0,0,0,2\" Margin=\"${match m { 0 => "-1", 1 => "-4", 2 => "-2", _ => "0" }},0,0,0\"/>" }}</ItemsPanelTemplate>") ?? 0
+        let flow = winda.ui.load("<ItemsPanelTemplate>${if m == CONTENT { "<ItemsStackPanel Margin=\"0,2,0,0\"/>" } else if uneven(s) { "<Grid HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Margin=\"${match m { 0 => "-1", 1 => "-4", _ => "-2" }},0,0,0\"/>" } else if m == LIST { "<ItemsWrapGrid Orientation=\"Vertical\"/>" } else { "<ItemsWrapGrid Orientation=\"Horizontal\" GroupPadding=\"0,0,0,2\" Margin=\"${match m { 0 => "-1", 1 => "-4", 2 => "-2", _ => "0" }},0,0,0\"/>" }}</ItemsPanelTemplate>") ?? 0
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEMS_PANEL, flow)
         winda.sys.release(flow)
         // Columns that scroll sideways need no room at the bottom.
@@ -2963,6 +2997,47 @@ priv fn rename_done(mut s: State, commit: bool) needs { std.Unsafe, Os } {
 
 priv fn down(vk: i32) -> bool needs { std.Unsafe, Os } { winda.sys.Api.key_state(vk) < 0 }
 
+/// Moves through an icon view with uneven rows, whose plain panel gives the list no rows to follow. False when the
+/// keyboard is not on a tile.
+priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool needs { std.Unsafe, Os } {
+    let src = winda.ui.get(args, winda.api.ROUTED_EVENT_ARGS, winda.api.ROUTED_EVENT_ARGS_GET_ORIGINAL_SOURCE)
+    let d = winda.sys.cast(src, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
+    let map = winda.sys.cast(s.tiles, winda.api.ITEM_CONTAINER_MAPPING) ?? 0
+    let at = if d == 0 { 0xFFFFFFFF } else { (winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_INDEX_FROM_CONTAINER, d) ?? 0xFFFFFFFF) & 0xFFFFFFFF }
+    winda.sys.release(d)
+    winda.sys.release(src)
+    let n = s.items.len()
+    if at >= n { winda.sys.release(map); return false }
+    let row = at / s.across
+    let col = at % s.across
+    let page = winda.ui.get_f(el(s, "Files"), winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
+    let goal = row
+    if k == 34 { while goal + 1 < s.tops.len() && s.tops[goal + 1] - s.tops[row] + s.tall[goal + 1].to_f64() <= page { goal += 1 } }
+    if k == 33 { while goal > 0 && s.tops[row] - s.tops[goal - 1] + s.tall[row].to_f64() <= page { goal -= 1 } }
+    // A tile taller than the window still moves by a row.
+    if k == 40 || (k == 34 && goal == row) { goal = std.num.min(row + 1, s.tops.len() - 1) }
+    if (k == 38 || (k == 33 && goal == row)) && row > 0 { goal = row - 1 }
+    let to = if k == 36 { 0 } else if k == 35 { n - 1 } else if k == 37 { if at > 0 { at - 1 } else { 0 } } else if k == 39 { std.num.min(at + 1, n - 1) } else { std.num.min(goal * s.across + col, n - 1) }
+    // After a click the selection starts at the clicked tile.
+    if !shift { s.key_from = to } else if s.stepped != at { s.key_from = at }
+    s.stepped = to
+    if shift {
+        select(mut s, [i for i in std.num.min(s.key_from, to)..std.num.max(s.key_from, to) + 1])
+        s.redraw = false
+    } else if !ctrl { winda.ui.set(s.tiles, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, to) }
+    let c = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_CONTAINER_FROM_INDEX, to) ?? 0
+    let _ = c != 0 && winda.ui.focus(c)
+    winda.sys.release(c)
+    winda.sys.release(map)
+    let items = winda.ui.items(s.tiles)
+    let b = winda.ui.at(items, to)
+    winda.ui.set(s.tiles, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_SCROLL_INTO_VIEW, b)
+    winda.sys.release(b)
+    winda.sys.release(items)
+    if !ctrl || shift { selection_changed(mut s) }
+    true
+}
+
 priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
     let k = pressed(args)
     let ctrl = down(17)
@@ -2987,6 +3062,7 @@ priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
         selection_changed(mut s)
         return
     }
+    if !typing && !alt && k >= 33 && k <= 40 && s.tall.len() > 0 && step(mut s, args, k, ctrl, shift) { handled(args); return }
     if ctrl && k == 'N' { handled(args); new_window(s.tabs[s.cur].place); return }
     if (ctrl && (k == 'F' || k == 'E')) || k == 114 { handled(args); let _ = winda.ui.focus(el(s, "Search")); return }
     if ctrl && k == 9 {
