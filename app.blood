@@ -211,6 +211,8 @@ pub struct State {
     compact: bool = false
     endings: bool = true
     rename_at: Option<u64> = .None
+    /// The text the box of a rename was last fitted to.
+    rename_text: str = ""
     rename_box: u64 = 0
     select_new: Vec<str> = []
     query: str = ""
@@ -1392,7 +1394,11 @@ priv fn cut_names(mut s: State) needs { std.Unsafe, Os } {
 }
 
 /// The width of the longest name as GDI draws it.
-priv fn longest_name(s: State) -> f64 needs { std.Unsafe, Os } {
+priv fn longest_name(s: State) -> f64 needs { std.Unsafe, Os } { widest([shown_name(s, n) for n in 0..s.items.len()]) }
+
+priv fn text_width(text: str) -> f64 needs { std.Unsafe, Os } { widest([text.clone()]) }
+
+priv fn widest(names: Vec<str>) -> f64 needs { std.Unsafe, Os } {
     let dc = winda.sys.Api.dc_get(0)
     let face = winda.sys.wide("Segoe UI")
     let font = winda.sys.Api.font_new(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face)
@@ -1400,8 +1406,8 @@ priv fn longest_name(s: State) -> f64 needs { std.Unsafe, Os } {
     let old = winda.sys.Api.dc_use(dc, font)
     let cell = winda.sys.Api.calloc(1, 8)
     let long: u64 = 0
-    for n in 0..s.items.len() {
-        let w = winda.sys.wide(shown_name(s, n))
+    for n in names {
+        let w = winda.sys.wide(n)
         let _ = winda.sys.Api.text_size(dc, w, winda.sys.Api.wide_len(w), cell)
         winda.sys.Api.free(w)
         long = std.num.max(long, winda.sys.r32(cell).to_u64())
@@ -2844,16 +2850,25 @@ priv fn rename_start(mut s: State) needs { std.Unsafe, Os } {
     let r = item_root(s, i)
     if r == 0 { return }
     let name = winda.shell.edit_name(s.items[i].item)
-    let b = winda.ui.load("<TextBox TextWrapping=\"Wrap\" FontFamily=\"Segoe UI\" BorderThickness=\"1\" FontSize=\"12\" MinHeight=\"0\" MinWidth=\"0\" Padding=\"2,1\" Height=\"21\" CornerRadius=\"0\" VerticalAlignment=\"Center\"/>") ?? 0
+    let ink = if s.dark { "#FFFFFF" } else { "#000000" }
+    let paper = if s.dark { "#191919" } else { "#FFFFFF" }
+    let res = ""
+    for k in ["", "PointerOver", "Focused"] {
+        res.push("<SolidColorBrush x:Key=\"TextControlBackground$k\" Color=\"$paper\"/><SolidColorBrush x:Key=\"TextControlForeground$k\" Color=\"$ink\"/><SolidColorBrush x:Key=\"TextControlBorderBrush$k\" Color=\"$ink\"/>")
+    }
+    let icons = mode(s) < SMALL
+    // Wrapping also keeps away the button that clears the box, and the box is always wider than its text.
+    let b = winda.ui.load("<TextBox TextWrapping=\"Wrap\" TextAlignment=\"${if icons { "Center" } else { "Left" }}\" FontFamily=\"Segoe UI\" BorderThickness=\"1\" FontSize=\"12\" MinHeight=\"0\" MinWidth=\"0\" Padding=\"${if icons { "2,1,2,0" } else { "3,1,0,0" }}\" CornerRadius=\"0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Left\" Grid.RowSpan=\"9\" Grid.ColumnSpan=\"9\" SelectionHighlightColor=\"#0078D7\"><TextBox.Resources><Thickness x:Key=\"TextControlBorderThemeThicknessFocused\">1</Thickness>$res</TextBox.Resources></TextBox>") ?? 0
     winda.ui.set_s(b, winda.api.TEXT_BOX, winda.api.TEXT_BOX_PUT_TEXT, name)
     let label = winda.ui.child(r, 1)
-    if mode(s) == DETAILS { winda.ui.width(b, s.cols[0].w - 38.0) }
-    winda.ui.show(label, false)
-    let kids = winda.ui.get(r, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    // The box floats over the list, since it can be larger than the file's own place.
     let e = winda.sys.cast(b, winda.api.UI_ELEMENT) ?? 0
-    winda.ui.insert(kids, 1, e)
+    let kids = winda.ui.get(el(s, "Files"), winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.insert(kids, winda.ui.count(kids), e)
     s.rename_at = .Some(i)
     s.rename_box = b
+    s.rename_text = ""
+    rename_fit(mut s)
     winda.ui.call(s.root, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
     let _ = winda.ui.focus(b)
     // File Explorer selects the name without its extension.
@@ -2884,6 +2899,45 @@ test "the stem stops at the last dot" {
     assert stem_of(".gitignore") == ".gitignore"
 }
 
+/// Puts the box of a rename over the name and makes it as large as the text in it, as File Explorer does.
+priv fn rename_fit(mut s: State) needs { std.Unsafe, Os } {
+    let .Some(i) = s.rename_at else { return }
+    let text = winda.ui.get_s(s.rename_box, winda.api.TEXT_BOX, winda.api.TEXT_BOX_GET_TEXT)
+    if text == s.rename_text { return }
+    let r = item_root(s, i)
+    if r == 0 { return }
+    let label = winda.ui.child(r, 1)
+    let p = place_in(s, label, el(s, "Files"))
+    let icons = mode(s) < SMALL
+    let fe = winda.api.FRAMEWORK_ELEMENT
+    let wide = text_width(text) + 37.0
+    if icons {
+        // The highlight is the widest that the box gets.
+        let room = winda.ui.get_f(r, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - (if mode(s) == MEDIUM { 3.0 } else { 7.0 })
+        let tile = place_in(s, r, el(s, "Files"))
+        let w = std.num.min(wide, room)
+        winda.ui.width(s.rename_box, w)
+        margins(s.rename_box, tile.0 + (if mode(s) == MEDIUM { 2.0 } else { 4.0 }) + ((room - w) / 2.0).to_u64().to_f64(), p.1 - 2.0, 0.0)
+    } else {
+        winda.ui.width(s.rename_box, wide)
+        winda.ui.set_f(s.rename_box, fe, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, 19.0)
+        margins(s.rename_box, p.0 - 4.0, p.1 - 1.0, 0.0)
+    }
+    s.rename_text = text
+    winda.sys.release(label)
+    winda.sys.release(r)
+}
+
+/// Where the corner of one element is in another.
+priv fn place_in(s: State, what: u64, within: u64) -> (f64, f64) needs { std.Unsafe, Os } {
+    let a = winda.sys.cast(what, winda.api.UI_ELEMENT) ?? 0
+    let b = winda.sys.cast(within, winda.api.UI_ELEMENT) ?? 0
+    let tr = winda.sys.get1(a, winda.api.UI_ELEMENT_TRANSFORM_TO_VISUAL, b) ?? 0
+    let p = pair(if tr == 0 { 0 } else { winda.sys.get1(tr, winda.api.GENERAL_TRANSFORM_TRANSFORM_POINT, 0) ?? 0 })
+    for o in [tr, b, a] { winda.sys.release(o) }
+    p
+}
+
 priv fn rename_key(mut s: State, args: u64) needs { std.Unsafe, Os } {
     let k = pressed(args)
     if k == 13 { handled(args); rename_done(mut s, true) } else if k == 27 { handled(args); rename_done(mut s, false) }
@@ -2893,14 +2947,9 @@ priv fn rename_done(mut s: State, commit: bool) needs { std.Unsafe, Os } {
     let .Some(i) = s.rename_at else { return }
     s.rename_at = .None
     let name = winda.ui.get_s(s.rename_box, winda.api.TEXT_BOX, winda.api.TEXT_BOX_GET_TEXT).trim()
-    let r = item_root(s, i)
-    if r != 0 {
-        let kids = winda.ui.get(r, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
-        winda.ui.remove(kids, 1)
-        let label = winda.ui.child(r, 1)
-        winda.ui.show(label, true)
-        for p in [label, kids, r] { winda.sys.release(p) }
-    }
+    let kids = winda.ui.get(el(s, "Files"), winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.remove(kids, winda.ui.count(kids) - 1)
+    winda.sys.release(kids)
     winda.sys.release(s.rename_box)
     s.rename_box = 0
     let _ = focus_list(s)
@@ -3000,6 +3049,7 @@ priv fn watch(mut s: State) needs { std.Unsafe, Os } {
 
 priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.classic > 1 { s.classic -= 1 }
+    if s.rename_at is .Some(_) { rename_fit(mut s) }
     if s.save_in > 0 { s.save_in -= 1; if s.save_in == 0 { save_look(s) } }
     follow(mut s)
     if s.await_tiles > 0 {
