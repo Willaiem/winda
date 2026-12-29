@@ -280,6 +280,8 @@ pub struct State {
     pub classic: u64 = 0
     /// Where the classic menu opens, as a screen point. 0 is at the pointer.
     pub menu_at: u64 = 0
+    /// Ticks until the new column widths are saved, so that a drag saves once.
+    save_in: u64 = 0
     search_todo: Vec<u64> = []
     subfolders: Vec<str> = []
 }
@@ -482,6 +484,7 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         20 => {
             let d = winda.ui.get_f(args, winda.api.DRAG_DELTA_EVENT_ARGS, winda.api.DRAG_DELTA_EVENT_ARGS_GET_HORIZONTAL_CHANGE)
             s.cols[arg].w = std.num.max(s.cols[arg].w + d, 32.0)
+            s.save_in = 5
             widths(s)
             refill(mut s)
         }
@@ -753,7 +756,14 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     true
 }
 
-/// Keeps the look of the folder that is open and takes the one of `to`.
+/// Saves the view of the open folder for the next time and for File Explorer.
+priv fn save_look(s: State) needs { std.Unsafe, Os } {
+    if s.query != "" || winda.shell.path(s.folder) == "" || in_zip(s.tabs[s.cur].place) { return }
+    let m = mode(s)
+    let to = match m { EXTRA_LARGE => (3u32, 256u32), LARGE => (3u32, 96u32), MEDIUM => (3u32, 48u32), SMALL => (3u32, 16u32), LIST => (4u32, 16u32), TILES => (2u32, 48u32), CONTENT => (5u32, 32u32), _ => (1u32, 16u32) }
+    winda.shell.save_view(s.folder, winda.shell.SavedView { mode: to.0, icon: to.1, sort: s.sort, desc: s.desc, group: s.group, group_desc: s.group_desc, cols: [(c.id, c.w.to_u32()) for c in s.cols] })
+}
+
 /// Starts a folder in the view that File Explorer saved for it.
 priv fn saved_look(mut s: State, to: str) needs { std.Unsafe, Os } {
     let .Some(v) = winda.shell.saved_view(s.folder) else { return }
@@ -767,8 +777,10 @@ priv fn saved_look(mut s: State, to: str) needs { std.Unsafe, Os } {
     s.looks.insert(to.clone(), l)
 }
 
+/// Keeps the look of the folder that is open and takes the one of `to`.
 priv fn change_look(mut s: State, to: str) needs { std.Unsafe, Os } {
     if s.look_of == to { return }
+    s.save_in = 0
     if s.downloads == "" {
         let d = winda.shell.open("shell:Downloads") ?? 0
         s.downloads = if d == 0 { "?" } else { winda.shell.full_name(d) }
@@ -861,6 +873,7 @@ priv fn cmp(a: u64, b: u64) -> i32 { if a < b { -1 } else if a > b { 1 } else { 
 
 priv fn sort_by(mut s: State, col: u32) needs { std.Unsafe, Os } {
     if s.sort == col { s.desc = !s.desc } else { s.sort = col; s.desc = col == winda.shell.COL_DATE || col == winda.shell.COL_SIZE }
+    save_look(s)
     order(mut s)
     header(s)
     fill_list(mut s, false)
@@ -1151,6 +1164,7 @@ priv fn group_by(mut s: State, col: u32) needs { std.Unsafe, Os } {
     // Dates and sizes start with the largest.
     s.group_desc = col == winda.shell.COL_DATE || col == winda.shell.COL_SIZE || col == winda.shell.COL_CREATED
     if col != 0 { s.sort = col; s.desc = s.group_desc }
+    save_look(s)
     order(mut s)
     header(s)
     fill_list(mut s, true)
@@ -1544,6 +1558,7 @@ priv fn set_mode(mut s: State, m: u64) needs { std.Unsafe, Os } {
     let old = winda.ui.items(view_el(s))
     winda.ui.clear(old)
     s.modes.insert(s.tabs[s.cur].place.clone(), m)
+    save_look(s)
     layout(mut s)
     fill_list(mut s, true)
 }
@@ -2666,7 +2681,7 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
     }
 }
 
-priv fn resort(mut s: State) needs { std.Unsafe, Os } { order(mut s); header(s); fill_list(mut s, false) }
+priv fn resort(mut s: State) needs { std.Unsafe, Os } { save_look(s); order(mut s); header(s); fill_list(mut s, false) }
 
 priv fn verb(s: State, name: str) needs { std.Unsafe, Os } { let _ = winda.shell.run(selected_items(s), name, s.hwnd) ?? () }
 
@@ -2985,6 +3000,7 @@ priv fn watch(mut s: State) needs { std.Unsafe, Os } {
 
 priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.classic > 1 { s.classic -= 1 }
+    if s.save_in > 0 { s.save_in -= 1; if s.save_in == 0 { save_look(s) } }
     follow(mut s)
     if s.await_tiles > 0 {
         s.await_tiles -= 1

@@ -79,23 +79,111 @@ priv fn col_at(p: u64) -> u32 needs { std.Unsafe, winda.sys.Api } {
 /// The view that File Explorer saved for a folder. `mode` is a FOLDERLOGICALVIEWMODE: 1 details, 2 tiles, 3 icons, 4 list, 5 content.
 pub struct SavedView { pub mode: u32, pub icon: u32, pub sort: u32, pub desc: bool, pub group: u32, pub group_desc: bool, pub cols: Vec<(u32, u32)> }
 
-/// Reads the saved view of a folder. It never writes one.
-pub fn saved_view(folder: u64) -> Option<SavedView> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+/// Where File Explorer keeps the view of a folder, or 0. The caller releases it.
+priv fn view_store(folder: u64, flags: u32) -> u64 needs { std.Unsafe, winda.sys.Api } {
     let cell = winda.sys.Api.calloc(2, 8)
     defer winda.sys.Api.free(cell)
-    if winda.sys.Api.id_of(folder, cell) < 0 { return .None }
+    if winda.sys.Api.id_of(folder, cell) < 0 { return 0 }
     let id = winda.sys.r64(cell)
     // The general folder type, which File Explorer uses for ordinary folders.
     let name = winda.sys.wide("Shell\\{5C4F28B5-F869-4E84-8E60-F11DB97C5CC7}")
     let g = winda.sys.guid("55272a00-42cb-11ce-8135-00aa004bb851")
     winda.sys.w64(cell, 0)
-    // SHGVSPB_FOLDERNODEFAULTS
-    let hr = winda.sys.Api.view_bag(id, name, 0x80000005, g, cell)
+    let hr = winda.sys.Api.view_bag(id, name, flags, g, cell)
     winda.sys.Api.free(g)
     winda.sys.Api.free(name)
     winda.sys.Api.co_free(id)
-    let bag = winda.sys.r64(cell)
-    if hr < 0 || bag == 0 { return .None }
+    if hr < 0 { 0 } else { winda.sys.r64(cell) }
+}
+
+/// Saves the view of a folder where File Explorer keeps it.
+pub fn save_view(folder: u64, v: SavedView) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    // SHGVSPB_FOLDER
+    let bag = view_store(folder, 5)
+    if bag == 0 { return }
+    // The number and the class of the view, as File Explorer writes them.
+    let old = match v.mode { 2 => (6u32, "{65F125E5-7BE1-4810-BA9D-D271C8432CE3}"), 3 => (1u32, "{0057D0E0-3573-11CF-AE69-08002B2E1262}"), 4 => (3u32, "{0E1FA5E0-3573-11CF-AE69-08002B2E1262}"), 5 => (8u32, "{30C2C434-0889-4C8D-985D-A9F71830B0A9}"), _ => (4u32, "{137E7700-3573-11CF-AE69-08002B2E1262}") }
+    if bag_number(bag, "FFlags") == 0 { put_number(bag, "FFlags", 0x41200001) }
+    put_number(bag, "Rev", 1)
+    put_text(bag, "Vid", old.1)
+    put_number(bag, "Mode", old.0)
+    put_number(bag, "LogicalViewMode", v.mode)
+    put_number(bag, "IconSize", v.icon)
+    if v.sort != 0 {
+        let b = winda.sys.Api.calloc(1, 48)
+        winda.sys.w32(b + 16, 1)
+        let k = key(v.sort)
+        let _ = winda.sys.Api.copy(b + 20, k, 20)
+        winda.sys.Api.free(k)
+        winda.sys.w32(b + 40, if v.desc { 0xFFFFFFFF } else { 1 })
+        // VT_UNKNOWN, a stream. Windows puts the 16 zeros in front itself.
+        let s = winda.sys.Api.mem_stream(b + 16, 28)
+        put_value(bag, "Sort", 13, s)
+        winda.sys.release(s)
+        winda.sys.Api.free(b)
+    }
+    let c = bag_bytes(bag, "ColInfo")
+    if winda.sys.r32(c + 16) == 0xFDDFDFFD && winda.sys.r32(c + 36) == 24 {
+        // File Explorer may show more columns here, so only the widths change.
+        for i in 0..std.num.min(winda.sys.r32(c + 32).to_u64(), 80) {
+            let id = col_at(c + 40 + i * 24)
+            for x in v.cols { if x.0 == id { winda.sys.w32(c + 60 + i * 24, x.1) } }
+        }
+    } else {
+        winda.sys.w32(c + 16, 0xFDDFDFFD)
+        winda.sys.w32(c + 20, 16)
+        winda.sys.w32(c + 32, v.cols.len().to_u32())
+        winda.sys.w32(c + 36, 24)
+        for i in 0..v.cols.len() {
+            let k = key(v.cols[i].0)
+            let _ = winda.sys.Api.copy(c + 40 + i * 24, k, 20)
+            winda.sys.Api.free(k)
+            winda.sys.w32(c + 60 + i * 24, v.cols[i].1)
+        }
+    }
+    let cs = winda.sys.Api.mem_stream(c + 16, 24 + 24 * std.num.min(winda.sys.r32(c + 32), 80))
+    put_value(bag, "ColInfo", 13, cs)
+    winda.sys.release(cs)
+    winda.sys.Api.free(c)
+    // Only the storage properties can group here.
+    let groups = v.group != 0 && v.group < 1000
+    put_number(bag, "GroupView", if groups { 0xFFFFFFFF } else { 0 })
+    put_text(bag, "GroupByKey:FMTID", if groups { "{B725F130-47EF-101A-A5F1-02608C9EEBAC}" } else { "{00000000-0000-0000-0000-000000000000}" })
+    put_number(bag, "GroupByKey:PID", if groups { v.group } else { 0 })
+    put_number(bag, "GroupByDirection", if groups && v.group_desc { 0xFFFFFFFF } else { 1 })
+    winda.sys.release(bag)
+}
+
+priv fn put_value(bag: u64, name: str, kind: u16, value: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let v = winda.sys.Api.calloc(1, 24)
+    winda.sys.w16(v, kind)
+    winda.sys.w64(v + 8, value)
+    let n = winda.sys.wide(name)
+    let _ = winda.sys.Com.c3(winda.sys.slot(bag, 4), bag, n, v)
+    winda.sys.Api.free(n)
+    winda.sys.Api.free(v)
+}
+
+/// VT_UI4
+priv fn put_number(bag: u64, name: str, value: u32) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } { put_value(bag, name, 19, value.to_u64()) }
+
+/// VT_BSTR, which has its length in bytes in front.
+priv fn put_text(bag: u64, name: str, value: str) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let w = winda.sys.wide(value)
+    let n = winda.sys.Api.wide_len(w).to_u64() * 2
+    let b = winda.sys.Api.calloc(1, n + 16)
+    winda.sys.w32(b + 4, n.to_u32())
+    let _ = winda.sys.Api.copy(b + 8, w, n)
+    put_value(bag, name, 8, b + 8)
+    winda.sys.Api.free(b)
+    winda.sys.Api.free(w)
+}
+
+/// Reads the saved view of a folder.
+pub fn saved_view(folder: u64) -> Option<SavedView> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    // SHGVSPB_FOLDERNODEFAULTS
+    let bag = view_store(folder, 0x80000005)
+    if bag == 0 { return .None }
     defer winda.sys.release(bag)
     let mode = bag_number(bag, "LogicalViewMode")
     if mode == 0 { return .None }
@@ -140,14 +228,15 @@ priv fn bag_number(bag: u64, name: str) -> u32 needs { std.Unsafe, winda.sys.Api
     n
 }
 
-/// Binary entries come as a stream. The result has 2000 bytes, with zeros after the end; the caller frees it.
+/// Binary entries come as a stream, without the 16 zeros they have in the registry. The result has 2000 bytes, with those zeros
+/// in front and more after the end; the caller frees it.
 priv fn bag_bytes(bag: u64, name: str) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let out = winda.sys.Api.calloc(1, 2000)
     let v = bag_read(bag, name)
     // VT_UNKNOWN
     if winda.sys.r32(v) & 0xFFFF == 13 {
         let s = winda.sys.cast(winda.sys.r64(v + 8), "0c733a30-2a1c-11ce-ade5-00aa0044773d") ?? 0
-        if s != 0 { let _ = winda.sys.Com.c4(winda.sys.slot(s, 3), s, out, 2000, 0); winda.sys.release(s) }
+        if s != 0 { let _ = winda.sys.Com.c4(winda.sys.slot(s, 3), s, out + 16, 1984, 0); winda.sys.release(s) }
     }
     let _ = winda.sys.Api.variant_clear(v)
     winda.sys.Api.free(v)

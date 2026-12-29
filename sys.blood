@@ -83,6 +83,7 @@ pub shareable extern service Api {
     fn item_from_name(name: u64, ctx: u64, iid: u64, out: u64) -> i32 = "SHCreateItemFromParsingName"
     fn item_in(parent: u64, name: u64, ctx: u64, iid: u64, out: u64) -> i32 = "SHCreateItemFromRelativeName"
     fn id_of(item: u64, out: u64) -> i32 = "SHGetIDListFromObject"
+    fn mem_stream(data: u64, n: u32) -> u64 = "SHCreateMemStream"
     fn view_bag(id: u64, name: u64, flags: u32, iid: u64, out: u64) -> i32 = "SHGetViewStatePropertyBag"
     fn array_from_ids(n: u32, ids: u64, out: u64) -> i32 = "SHCreateShellItemArrayFromIDLists"
     fn file_info(path: u64, attrs: u32, out: u64, size: u32, flags: u32) -> u64 = "SHGetFileInfoW"
