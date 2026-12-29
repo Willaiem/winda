@@ -45,6 +45,11 @@ pub const EV_DROPPED: u64 = 32
 const EV_TAP: u64 = 33
 const EV_TAB_OUT: u64 = 34
 const EV_TAB_MOVED: u64 = 35
+/// The arrow of a column title, a line of its menu, the box of a line, and a press outside the menu.
+const EV_SIFT: u64 = 36
+const EV_SIFT_ONLY: u64 = 37
+const EV_SIFT_TICK: u64 = 38
+const EV_SIFT_SHUT: u64 = 39
 
 // Commands, the argument of `EV_ACT`.
 const BACK: u64 = 1
@@ -141,6 +146,7 @@ const DRIVES: u64 = 9
 
 struct Tab { place: str, back: Vec<str>, fwd: Vec<str>, el: u64 }
 struct Col { id: u32, w: f64 }
+struct Sift { col: u32, name: str }
 struct NavRow { item: u64 = 0, name: str = "", place: str = "", depth: u64 = 0, pinned: bool = false, line: bool = false, open: bool = false, parent: bool = false, quick: bool = false }
 
 /// How one folder is sorted and grouped, and its columns.
@@ -241,6 +247,13 @@ pub struct State {
     rough: bool = false
     /// The tile where a selection made with Shift and the arrow keys starts, and the tile the last key went to.
     key_from: u64 = 0
+    /// The groups ticked in the menus of the column titles, the items they hide, and the menu that is open.
+    sifts: Vec<Sift> = []
+    sifted: Vec<winda.shell.Entry> = []
+    sift_el: u64 = 0
+    sift_col: u64 = 0
+    sift_names: Vec<str> = []
+    sift_at: u64 = 0
     /// The item that keeps the keyboard when nothing is selected.
     last_on: u64 = 0
     stepped: u64 = 0
@@ -472,6 +485,10 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         33 => head_tap(mut s, args)
         34 => tab_out(mut s, args)
         35 => tab_order(mut s)
+        36 => sift_open(mut s, arg)
+        37 => sift_pick(mut s, arg, true)
+        38 => sift_pick(mut s, arg, false)
+        39 => sift_shut(mut s)
         6 => context(mut s, args)
         7 => nav_row(mut s, args)
         8 => nav_tap(mut s, args)
@@ -507,7 +524,7 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         23 => rename_key(mut s, args)
         24 => rename_done(mut s, true)
         25 => { let p = s.subfolders[arg].clone(); go(mut s, p) }
-        26 => { fit_crumbs(s); fit_bar(s); if mode(s) == CONTENT || mode(s) < SMALL { refit(mut s) } }
+        26 => { sift_shut(mut s); fit_crumbs(s); fit_bar(s); if mode(s) == CONTENT || mode(s) < SMALL { refit(mut s) } }
         27 => nav_arrows(mut s, arg == 1)
         29 => box_start(mut s, args)
         30 => box_move(mut s, args)
@@ -645,7 +662,7 @@ priv fn has_parent(folder: u64) -> bool needs { std.Unsafe, Os } {
 }
 
 priv fn history(s: State) needs { std.Unsafe, Os } {
-    winda.ui.able(el(s, "Back"), s.tabs[s.cur].back.len() > 0)
+    winda.ui.able(el(s, "Back"), s.tabs[s.cur].back.len() > 0 || s.sifts.len() > 0)
     winda.ui.able(el(s, "Forward"), s.tabs[s.cur].fwd.len() > 0)
 }
 
@@ -734,6 +751,8 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     s.query = ""
     s.focus = true
     s.last_on = 0
+    s.sifts = []
+    sift_shut(mut s)
     drop_search(mut s)
     // The root of everything has the path of the desktop folder, which shows less.
     let to = if is_short(place) { place.clone() } else if has_parent(folder) { winda.shell.full_name(folder) } else { ROOT.clone() }
@@ -811,7 +830,9 @@ priv fn change_look(mut s: State, to: str) needs { std.Unsafe, Os } {
 
 priv fn take_items(mut s: State, move items: Vec<winda.shell.Entry>) needs { std.Unsafe, Os } {
     for e in s.items { winda.sys.release(e.item) }
+    for e in s.sifted { winda.sys.release(e.item) }
     s.items = []
+    s.sifted = []
     s.thumbs = []
     for e in items {
         if e.hidden && (!s.hidden || e.name == "desktop.ini") { winda.sys.release(e.item); continue }
@@ -824,6 +845,7 @@ priv fn take_items(mut s: State, move items: Vec<winda.shell.Entry>) needs { std
 }
 
 priv fn order(mut s: State) needs { std.Unsafe, Os } {
+    sift(mut s)
     // The home page and the network keep the shell's order.
     if s.tabs[s.cur].place.starts_with(HOME) {
         // Pinned folders keep their order, the other folders follow by name, then the files.
@@ -1177,13 +1199,16 @@ priv fn group_rows(mut s: State) needs { std.Unsafe, Os } {
     }
 }
 
-priv fn group_of(s: State, e: winda.shell.Entry, now: u64) -> winda.group.Group needs { std.Unsafe, Os } {
-    match s.group {
+priv fn group_of(s: State, e: winda.shell.Entry, now: u64) -> winda.group.Group needs { std.Unsafe, Os } { group_in(s, s.group, e, now) }
+
+/// The group of an item in one column.
+priv fn group_in(s: State, col: u32, e: winda.shell.Entry, now: u64) -> winda.group.Group needs { std.Unsafe, Os } {
+    match col {
         10 => winda.group.by_name(e.name, s.pl)
         12 => winda.group.by_size(e.size, e.folder, s.pl)
         14 => winda.group.by_date(if e.date == 0 { 0 } else { winda.shell.local(e.date) }, now, s.pl)
         4 => winda.group.Group { rank: 0, name: e.type_name.clone() }
-        _ => { let x = winda.shell.shown(e.item, s.group); if x == "" { winda.group.unknown(s.pl) } else { winda.group.Group { rank: 0, name: x } } }
+        _ => { let x = winda.shell.shown(e.item, col); if x == "" { winda.group.unknown(s.pl) } else { winda.group.Group { rank: 0, name: x } } }
     }
 }
 
@@ -1653,24 +1678,152 @@ priv fn header(s: State) needs { std.Unsafe, Os } {
         // The dark theme has a larger, brighter arrow.
         let mark = if s.dark && arrow != "" {
             "<Path Data=\"${if s.desc { "M0.5,0.5 L4.5,4.5 L8.5,0.5" } else { "M0.5,4.5 L4.5,0.5 L8.5,4.5" }}\" Stroke=\"#B4B4B4\" StrokeThickness=\"1\" Width=\"9\" Height=\"5\" Margin=\"11,0,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Center\" IsHitTestVisible=\"False\"/>"
-        } else { "<FontIcon Glyph=\"$arrow\" FontSize=\"8\" Margin=\"11,-1,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Center\" IsHitTestVisible=\"False\" Foreground=\"{ThemeResource Dim}\"/>" }
-        let g = winda.ui.load("""
-            <Grid Width="${c.w}" Height="25"><Button Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="$left,0,4,1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Left"><TextBlock FontFamily="Segoe UI" FontSize="12" TextTrimming="CharacterEllipsis" Text="${title(s, c.id)}" Foreground="{ThemeResource Head}"/></Button>
-            $mark<Border Width="1" HorizontalAlignment="Right" Background="#E5E5E5"/><Thumb Width="8" HorizontalAlignment="Right" Opacity="0"/></Grid>
-            """.replace("{ThemeResource Head}", if s.dark { "#DEDEDE" } else { "#4C607A" }).replace("{ThemeResource Dim}", "#6D6D6D").replace("#E5E5E5", if s.dark { "#636363" } else { "#E5E5E5" })) ?? 0
-        let b = winda.ui.child(g, 0)
-        on_click(s, b, EV_SORT, c.id.to_u64())
-        let th = winda.ui.child(g, 3)
+        } else { "<FontIcon Glyph=\"$arrow\" FontSize=\"8\" Margin=\"11,-1,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Center\" IsHitTestVisible=\"False\" Foreground=\"#6D6D6D\"/>" }
+        let g = winda.ui.load(winda.view.title(title(s, c.id), c.w, left, mark, s.pl, s.dark)) ?? 0
+        let inner = winda.ui.get(g, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT)
+        on_click(s, g, EV_SORT, c.id.to_u64())
+        let th = winda.ui.child(inner, 3)
         on(s, th, winda.api.THUMB, winda.api.THUMB_ADD_DRAG_DELTA, EV_COL_DRAG, i)
+        let more = winda.ui.child(inner, 2)
+        on_click(s, more, EV_SIFT, i)
         let e = winda.sys.cast(g, winda.api.UI_ELEMENT) ?? 0
         winda.ui.append(h, e)
         winda.sys.release(e)
+        winda.sys.release(more)
         winda.sys.release(th)
-        winda.sys.release(b)
+        winda.sys.release(inner)
         winda.sys.release(g)
     }
     winda.sys.release(h)
     widths(s)
+}
+
+// Filters of the column titles
+
+/// Leaves only the items that every filtered column allows.
+priv fn sift(mut s: State) needs { std.Unsafe, Os } {
+    if s.sifts.len() == 0 && s.sifted.len() == 0 { return }
+    let all = std.mem.take(mut s.items)
+    for e in std.mem.take(mut s.sifted) { all.push(e.clone()) }
+    let now = winda.shell.local(0)
+    s.thumbs = []
+    for e in all {
+        let stays = true
+        for f in s.sifts {
+            let own = group_in(s, f.col, e, now).name
+            stays = stays && s.sifts.any({ x => x.col == f.col && x.name == own })
+        }
+        if stays { s.items.push(e.clone()) } else { s.sifted.push(e.clone()) }
+    }
+}
+
+/// Shows the list again after a change of the filters.
+priv fn sifted(mut s: State) needs { std.Unsafe, Os } {
+    order(mut s)
+    fill_list(mut s, true)
+    crumbs(mut s)
+    history(s)
+    // New rows get no events while this one runs; the next tick fills them.
+    s.redraw = true
+}
+
+priv fn sift_open(mut s: State, i: u64) needs { std.Unsafe, Os } {
+    let col = s.cols[i].id
+    let now = winda.shell.local(0)
+    let found: Vec<winda.group.Group> = []
+    for e in s.items { let g = group_in(s, col, e, now); if !found.any({ x => x.name == g.name }) { found.push(g) } }
+    for e in s.sifted { let g = group_in(s, col, e, now); if !found.any({ x => x.name == g.name }) { found.push(g) } }
+    if found.len() == 0 { return }
+    found.sort_by { a, b =>
+        let c = if a.rank != b.rank { cmp(a.rank, b.rank) } else { winda.shell.compare(a.name, b.name) }
+        if c < 0 { Ordering.Less } else if c > 0 { Ordering.Greater } else { Ordering.Equal }
+    }
+    s.sift_names = [g.name.clone() for g in found]
+    s.sift_col = i
+    s.sift_at = 0
+    sift_draw(mut s, true)
+}
+
+/// Draws the menu under its column title, over everything else.
+priv fn sift_draw(mut s: State, fresh: bool) needs { std.Unsafe, Os } {
+    sift_drop(mut s)
+    let c = s.cols[s.sift_col]
+    let h = el(s, "Header")
+    let cell = winda.ui.child(h, s.sift_col)
+    let p = place_in(s, cell, s.root)
+    winda.sys.release(cell)
+    winda.sys.release(h)
+    let fe = winda.api.FRAMEWORK_ELEMENT
+    let high = winda.ui.get_f(s.root, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
+    let lines = std.num.min(s.sift_names.len(), std.num.max((high - p.1 - 30.0) / 21.0, 1.0).to_u64())
+    let wide = std.num.min(widest(s.sift_names) + 135.0, 264.0)
+    let ticks = [s.sifts.any({ f => f.col == c.id && f.name == n }) for n in s.sift_names]
+    let left: u64 = if s.sift_col == 0 { 17 } else { 6 }
+    let m = winda.ui.load(winda.view.sift_menu(title(s, c.id), c.w, left, s.sift_names, ticks, if fresh { s.sift_at } else { HEAD }, wide, lines, s.dark)) ?? 0
+    if m == 0 { return }
+    let head = winda.ui.child(m, 0)
+    margins(head, p.0, p.1, 0.0)
+    // Once a group is ticked, File Explorer draws the title without its frame and lights no line.
+    winda.ui.show(head, fresh)
+    winda.sys.release(head)
+    let menu = winda.ui.child(m, 1)
+    margins(menu, p.0 + c.w - 16.0, p.1 + 25.0, 0.0)
+    winda.sys.release(menu)
+    let rows = winda.ui.find(m, "Rows")
+    for i in 0..s.sift_names.len() {
+        let row = winda.ui.child(rows, i)
+        on_click(s, row, EV_SIFT_ONLY, i)
+        let inner = winda.ui.get(row, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT)
+        let tick = winda.ui.child(inner, 0)
+        on_click(s, tick, EV_SIFT_TICK, i)
+        for o in [tick, inner, row] { winda.sys.release(o) }
+    }
+    on(s, m, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_ADD_POINTER_PRESSED, EV_SIFT_SHUT, 0)
+    let e = winda.sys.cast(m, winda.api.UI_ELEMENT) ?? 0
+    let kids = winda.ui.get(s.root, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.append(kids, e)
+    winda.sys.release(kids)
+    winda.sys.release(m)
+    s.sift_el = e
+}
+
+priv fn sift_drop(mut s: State) needs { std.Unsafe, Os } {
+    if s.sift_el == 0 { return }
+    let kids = winda.ui.get(s.root, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.remove(kids, winda.ui.count(kids) - 1)
+    winda.sys.release(kids)
+    winda.sys.release(s.sift_el)
+    s.sift_el = 0
+}
+
+priv fn sift_shut(mut s: State) needs { std.Unsafe, Os } {
+    if s.sift_el == 0 { return }
+    sift_drop(mut s)
+    s.focus = true
+}
+
+/// Ticks a group, or leaves it as the only one of its column and closes the menu.
+priv fn sift_pick(mut s: State, i: u64, only: bool) needs { std.Unsafe, Os } {
+    if i >= s.sift_names.len() || s.sift_col >= s.cols.len() { return }
+    let col = s.cols[s.sift_col].id
+    let name = s.sift_names[i].clone()
+    let had = s.sifts.any({ f => f.col == col && f.name == name })
+    s.sifts = [Sift { col: f.col, name: f.name.clone() } for f in s.sifts if f.col != col || (!only && f.name != name)]
+    if only || !had { s.sifts.push(Sift { col, name }) }
+    s.sift_at = i
+    sifted(mut s)
+    if only { sift_shut(mut s) } else { sift_draw(mut s, false) }
+}
+
+/// The keys of the open menu.
+priv fn sift_key(mut s: State, k: u64) needs { std.Unsafe, Os } {
+    let last = s.sift_names.len() - 1
+    if k == 27 { sift_shut(mut s); return }
+    let at = s.sift_at
+    if k == 13 { sift_pick(mut s, at, true); return }
+    if k == 32 { sift_pick(mut s, at, false); return }
+    s.sift_at = if k == 40 { std.num.min(at + 1, last) } else if k == 38 && at > 0 { at - 1 } else if k == 36 { 0 } else if k == 35 { last } else { at }
+    if s.sift_at != at { sift_draw(mut s, true) }
 }
 
 /// Moves the column titles with the list when it scrolls sideways.
@@ -1908,7 +2061,7 @@ priv fn crumbs(mut s: State) needs { std.Unsafe, Os } {
     for i in 0..names.len() {
         crumb(s, v, "<TextBlock Text=\"${winda.ui.esc(names[i])}\"/>", EV_CRUMB, i, "")
         // No arrow follows a folder without folders inside.
-        if i + 1 < names.len() || winda.shell.path(s.folder) == "" && s.look_of != BIN && !s.look_of.starts_with(NETWORK) || s.items.any({ e => e.folder }) { crumb(s, v, "<FontIcon Glyph=\"&#xE76C;\" FontSize=\"10\" Margin=\"8,0,0,0\"/>", EV_CRUMB_MENU, i, "32") }
+        if i + 1 < names.len() || s.sifts.len() == 0 && (winda.shell.path(s.folder) == "" && s.look_of != BIN && !s.look_of.starts_with(NETWORK) || s.items.any({ e => e.folder })) { crumb(s, v, "<FontIcon Glyph=\"&#xE76C;\" FontSize=\"10\" Margin=\"8,0,0,0\"/>", EV_CRUMB_MENU, i, "32") }
     }
     winda.sys.release(v)
     winda.sys.release(panel)
@@ -2647,6 +2800,7 @@ priv fn show_at(s: State, flyout: u64, args: u64) needs { std.Unsafe, Os } {
 // Commands
 
 priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
+    sift_shut(mut s)
     if s.flyout != 0 {
         // A click in a submenu closes only the submenu.
         let b = winda.sys.cast(s.flyout, winda.api.FLYOUT_BASE) ?? 0
@@ -2674,6 +2828,8 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
     match a {
         100 => open_filter(s)
         1 => {
+            // Filters count as a place of their own.
+            if s.sifts.len() > 0 { s.sifts = []; sifted(mut s); return }
             let .Some(p) = (try s.tabs[s.cur].back.pop()).ok() else { return }
             let here = s.tabs[s.cur].place.clone()
             let name = winda.shell.display_name(s.folder)
@@ -3100,6 +3256,7 @@ priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
 
 priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
     let k = pressed(args)
+    if s.sift_el != 0 { handled(args); sift_key(mut s, k); return }
     let ctrl = down(17)
     let shift = down(16)
     let alt = down(18)
