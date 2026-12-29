@@ -108,6 +108,7 @@ const FAVORITE: u64 = 148
 const ZIP: u64 = 149
 const PIN_HERE: u64 = 150
 // Entries of the background menu that open a menu of their own.
+const CUSTOMIZE: u64 = 159
 const VIEW_SUB: u64 = 160
 const SORT_SUB: u64 = 161
 const GROUP_SUB: u64 = 162
@@ -2519,8 +2520,9 @@ priv fn bar_button(s: State, label: str, icon: str, keys: str) -> str {
 
 /// Where a menu opened with the keyboard goes: the middle of the icon of the first selected file, as two 32-bit floats.
 priv fn key_point(s: State) -> u64 needs { std.Unsafe, Os } {
-    let x = 40.0
-    let y = 40.0
+    // The classic menu opens in the corner when nothing is selected.
+    let x = if winda.shell.old_menus() { 0.0 } else { 40.0 }
+    let y = x
     let sel = selected(s)
     let found = false
     for list in views(s) {
@@ -2580,6 +2582,7 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
         }
         return
     }
+    if a == CUSTOMIZE { winda.shell.customize(winda.shell.path(s.folder), s.pl, s.hwnd); return }
     if a >= NEW_ITEM { create_from_menu(mut s, a - NEW_ITEM); return }
     if a >= MODE && a < MODE + 8 { set_mode(mut s, a - MODE); return }
     if a >= SORT_COL && a < SORT_COL + 8 { let c = SORTS[a - SORT_COL]; if c != s.sort { sort_by(mut s, c) }; return }
@@ -2680,22 +2683,31 @@ pub fn menu_extra(mut s: State) -> Vec<winda.shell.Extra> needs { std.Unsafe, Os
     let out: Vec<winda.shell.Extra> = []
     if selected(s).len() > 0 { return out }
     let m = mode(s)
-    out.push(extra(0, t(s, "View", "Widok"), 0, false))
-    for p in modes(s) { out.push(extra(1, p.1.clone(), MODE + p.0, p.0 == m)) }
-    out.push(extra(0, t(s, "Sort by", "Sortuj według"), 0, false))
+    out.push(extra(0, t(s, "&View", "W&idok"), 0, false))
+    // The access keys of File Explorer's own menu.
+    let keys: Vec<str> = ["&Bardzo duże ikony", "&Duże ikony", "Śr&ednie ikony", "&Małe ikony", "&Lista", "&Szczegóły", "&Kafelki", "Zawar&tość"]
+    for p in modes(s) { out.push(extra(1, if s.pl && p.0 < keys.len() { keys[p.0].clone() } else { p.1.clone() }, MODE + p.0, p.0 == m)) }
+    out.push(extra(0, t(s, "S&ort by", "&Sortuj według"), 0, false))
     for i in 0..SORTS.len() { out.push(extra(1, title(s, SORTS[i]), SORT_COL + i, s.sort == SORTS[i])) }
     out.push(extra(1, "", 0, false))
-    out.push(extra(1, t(s, "Ascending", "Rosnąco"), ASCENDING, !s.desc))
-    out.push(extra(1, t(s, "Descending", "Malejąco"), DESCENDING, s.desc))
-    out.push(extra(0, t(s, "Group by", "Grupuj według"), 0, false))
+    out.push(extra(1, t(s, "&Ascending", "&Rosnąco"), ASCENDING, !s.desc))
+    out.push(extra(1, t(s, "&Descending", "&Malejąco"), DESCENDING, s.desc))
+    out.push(extra(0, t(s, "Grou&p by", "&Grupuj według"), 0, false))
     for i in 0..SORTS.len() { out.push(extra(1, title(s, SORTS[i]), GROUP_COL + i, s.group == SORTS[i])) }
-    out.push(extra(1, t(s, "(None)", "(Brak)"), GROUP_NONE, s.group == 0))
-    out.push(extra(0, t(s, "Refresh", "Odśwież"), REFRESH, false))
+    out.push(extra(1, t(s, "(&None)", "(&Brak)"), GROUP_NONE, s.group == 0))
+    out.push(extra(0, t(s, "R&efresh", "&Odśwież"), REFRESH, false))
+    let path = winda.shell.path(s.folder)
+    if path.len() > 3 && !in_zip(s.tabs[s.cur].place) {
+        out.push(extra(0, "", 0, false))
+        out.push(extra(0, t(s, "Customize this &folder...", "&Dostosuj ten folder..."), CUSTOMIZE, false))
+    }
     out.push(extra(0, "", 0, false))
-    out.push(winda.shell.Extra { depth: 0, text: t(s, "Paste", "Wklej"), id: PASTE, on: false, gray: !can_paste(s) })
-    if winda.shell.command(winda.shell.UNDO, []) is .Some(c) {
-        winda.sys.release(c.com)
-        out.push(extra(0, "${if c.title == "" { t(s, "Undo", "Cofnij") } else { c.title }}\tCtrl+Z", UNDO, false))
+    out.push(winda.shell.Extra { depth: 0, text: t(s, "&Paste", "Wkl&ej"), id: PASTE, on: false, gray: !can_paste(s) })
+    for p in [(winda.shell.UNDO, UNDO, t(s, "&Undo", "&Cofnij"), "Ctrl+Z"), (winda.shell.REDO, REDO, t(s, "&Redo", "&Wykonaj ponownie"), "Ctrl+Y")] {
+        if winda.shell.command(p.0, []) is .Some(c) {
+            winda.sys.release(c.com)
+            out.push(extra(0, "${p.2}${winda.shell.undo_word(p.0)}\t${p.3}", p.1, false))
+        }
     }
     // The shell's menu has the commands of packaged apps, such as Terminal, only once they are loaded.
     for c in s.commands { winda.sys.release(c) }
