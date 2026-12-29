@@ -1,0 +1,445 @@
+/// Draws the classic menus as File Explorer does: its own rows, over the menu theme of Windows' start menu.
+namespace winda.menu
+
+/// What a menu needs while it is open: the shell's menu, the number of rows, the theme, two fonts, whether it is dark, the
+/// resolution, the arrow and whether StartAllBack is there. The rows follow, 8 bytes for each.
+const HEAD_BYTES: u64 = 72
+const MOST_ROWS: u64 = 2000
+
+// A row: name, keys, picture, the shell's own data, kind, width, height, picture size and menu.
+const LINE: u32 = 2
+const OPENS: u32 = 4
+const ROUND: u32 = 8
+/// The shell draws the picture itself.
+const ASKS: u32 = 16
+const LAST: u32 = 32
+
+// Parts of the menu theme
+const BACK: i32 = 9
+const MARK: i32 = 11
+const ROW: i32 = 14
+const DIVIDER: i32 = 15
+const ARROW: i32 = 16
+const KEY_ROW: i32 = 26
+
+priv fn int(p: u64) -> i32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i32>(p).read() }
+
+priv fn px(c: u64, n: u32) -> u32 needs { std.Unsafe } { n * winda.sys.r32(c + 64) / 96 }
+
+priv fn at(c: u64, n: u32) -> i32 needs { std.Unsafe } { px(c, n).to_i32() }
+
+/// Whether StartAllBack is there, which replaces the menus of File Explorer.
+pub fn replaced() -> bool needs { std.Unsafe, winda.sys.Api } {
+    let key = winda.sys.wide("Software\\StartIsBack")
+    let cell = winda.sys.Api.calloc(1, 8)
+    // HKEY_CURRENT_USER, KEY_READ
+    let on = winda.sys.Api.reg_open(0xFFFFFFFF80000001, key, 0, 0x20019, cell) == 0
+    if on { let _ = winda.sys.Api.reg_close(winda.sys.r64(cell)) }
+    winda.sys.Api.free(cell)
+    winda.sys.Api.free(key)
+    on
+}
+
+/// Starts drawing menus for a window. `menu` is the shell's menu, or 0. [[close]] frees everything.
+pub fn open(menu: u64, hwnd: u64, dark: bool) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let c = winda.sys.Api.calloc(HEAD_BYTES + MOST_ROWS * 8, 1)
+    let dpi = std.num.max(winda.sys.Api.window_dpi(hwnd), 96)
+    winda.sys.w64(c, menu)
+    winda.sys.w32(c + 52, if dark { 1 } else { 0 })
+    let class = winda.sys.wide(if dark { "DarkMode_ImmersiveStart::Menu" } else { "ImmersiveStart::Menu" })
+    winda.sys.w64(c + 16, winda.sys.Api.theme_open(0, class, dpi))
+    winda.sys.Api.free(class)
+    winda.sys.w32(c + 64, dpi)
+    let face = winda.sys.wide("Segoe UI")
+    for i in 0..2u64 { winda.sys.w64(c + 24 + i * 8, winda.sys.Api.font_new(0 - px(c, 12).to_i32(), 0, 0, 0, if i == 0 { 400 } else { 700 }, 0, 0, 0, 1, 0, 0, 5, 0, face)) }
+    winda.sys.Api.free(face)
+    // The arrow of a submenu: how solid the pixels of its upper half are.
+    let bits = winda.sys.Api.calloc(60, 4)
+    for q in [(0u64, 0u64, 20u64), (1, 0, 75), (0, 1, 19), (1, 1, 199), (2, 1, 128), (1, 2, 19), (2, 2, 199), (3, 2, 128), (2, 3, 20), (3, 3, 199), (4, 3, 129), (3, 4, 20), (4, 4, 200), (5, 4, 128)] {
+        for y in [q.1, 9 - q.1] { winda.sys.w32(bits + (y * 6 + q.0) * 4, (if dark { q.2 * 0x01010101 } else { q.2 * 0x01000000 }).to_u32()) }
+    }
+    winda.sys.w64(c + 40, winda.shell.bitmap_of(bits, 6, 10))
+    winda.sys.Api.free(bits)
+    winda.sys.w32(c + 48, if replaced() { 1 } else { 0 })
+    let color: u32 = 0
+    let out = winda.sys.Api.calloc(1, 8)
+    if winda.sys.Api.theme_color(winda.sys.r64(c + 16), BACK, 0, 3802, out) == 0 { color = winda.sys.r32(out) } else { color = if dark { 0x2C2C2C } else { 0xF9F9F9 } }
+    winda.sys.Api.free(out)
+    winda.sys.w64(c + 56, winda.sys.Api.brush_new(color))
+    c
+}
+
+pub fn close(c: u64) needs { std.Unsafe, winda.sys.Api } {
+    for i in 0..winda.sys.r64(c + 8) {
+        let r = winda.sys.r64(c + HEAD_BYTES + i * 8)
+        winda.sys.Api.free(winda.sys.r64(r))
+        winda.sys.Api.free(winda.sys.r64(r + 8))
+        if winda.sys.r64(r + 16) != 0 { let _ = winda.sys.Api.gdi_free(winda.sys.r64(r + 16)) }
+        winda.sys.Api.free(r)
+    }
+    let _ = winda.sys.Api.theme_close(winda.sys.r64(c + 16))
+    for k in [24u64, 32, 40, 56] { let _ = winda.sys.Api.gdi_free(winda.sys.r64(c + k)) }
+    winda.sys.Api.free(c)
+}
+
+/// The shell's menu, or 0.
+pub fn owner(c: u64) -> u64 needs { std.Unsafe } { winda.sys.r64(c) }
+
+priv fn text_wide(c: u64, font: u64, s: u64) -> u32 needs { std.Unsafe, winda.sys.Api } {
+    let dc = winda.sys.Api.dc_get(0)
+    let old = winda.sys.Api.dc_use(dc, font)
+    let cell = winda.sys.Api.calloc(1, 8)
+    // An "&" only marks the next letter.
+    let t = winda.sys.wide(plain(winda.sys.text(s)))
+    let _ = winda.sys.Api.text_size(dc, t, winda.sys.Api.wide_len(t), cell)
+    let w = winda.sys.r32(cell)
+    winda.sys.Api.free(t)
+    winda.sys.Api.free(cell)
+    let _ = winda.sys.Api.dc_use(dc, old)
+    let _ = winda.sys.Api.dc_free(0, dc)
+    w
+}
+
+priv fn plain(s: str) -> str { s.replace("&&", "\u{1}").replace("&", "").replace("\u{1}", "&") }
+
+/// The entries whose program is registered with its icon in quotes. StartAllBack cannot read those.
+priv fn without_picture() -> Vec<str> needs { std.Unsafe, winda.sys.Api } {
+    let out: Vec<str> = []
+    let cell = winda.sys.Api.calloc(2, 8)
+    let name = winda.sys.Api.calloc(1040, 2)
+    for place in ["*", "AllFilesystemObjects", "Directory", "Directory\\Background", "Folder", "Drive"] {
+        let path = winda.sys.wide("$place\\shell")
+        // HKEY_CLASSES_ROOT, KEY_READ
+        if winda.sys.Api.reg_open(0xFFFFFFFF80000000, path, 0, 0x20019, cell) == 0 {
+            let key = winda.sys.r64(cell)
+            let i: u32 = 0
+            loop {
+                winda.sys.w32(cell + 8, 520)
+                if winda.sys.Api.reg_name(key, i, name, cell + 8, 0, 0, 0, 0) != 0 { break }
+                i += 1
+                if !reg_text(key, name, "Icon").starts_with("\"") { continue }
+                for v in ["MUIVerb", ""] { let s = reg_text(key, name, v); if s != "" { out.push(plain(s)) } }
+                out.push(winda.sys.text(name))
+            }
+            let _ = winda.sys.Api.reg_close(key)
+        }
+        winda.sys.Api.free(path)
+    }
+    winda.sys.Api.free(name)
+    winda.sys.Api.free(cell)
+    out
+}
+
+priv fn reg_text(key: u64, sub: u64, name: str) -> str needs { std.Unsafe, winda.sys.Api } {
+    let n = winda.sys.wide(name)
+    let out = winda.sys.Api.calloc(1040, 2)
+    let size = winda.sys.Api.calloc(1, 8)
+    winda.sys.w32(size, 2080)
+    let s = if winda.sys.Api.reg_value(key, sub, n, 2, 0, out, size) == 0 { winda.sys.text(out) } else { "" }
+    for p in [size, out, n] { winda.sys.Api.free(p) }
+    s
+}
+
+/// Keeps a copy of a row's picture. -1 is one that the shell draws itself, and small numbers are Windows' own.
+priv fn take_picture(r: u64, picture: u64) needs { std.Unsafe, winda.sys.Api } {
+    let look = winda.sys.r32(r + 32)
+    if picture == 0xFFFFFFFFFFFFFFFF { winda.sys.w32(r + 32, look | ASKS); return }
+    if picture < 12 { return }
+    if winda.sys.r64(r + 16) != 0 { let _ = winda.sys.Api.gdi_free(winda.sys.r64(r + 16)) }
+    let p = winda.shell.copy_pixels(picture)
+    winda.sys.w64(r + 16, if p.w > 0 && p.h > 0 { winda.shell.bitmap_of(p.bits, p.w.to_u64(), p.h.to_u64()) } else { 0 })
+    winda.sys.w32(r + 44, p.w)
+    winda.sys.w32(r + 48, p.h)
+    winda.sys.Api.free(p.bits)
+}
+
+/// Takes over the rows of a menu that Windows would draw. Rows that the shell draws stay as they are.
+pub fn dress(c: u64, pop: u64) needs { std.Unsafe, winda.sys.Api } {
+    let info = winda.sys.Api.calloc(1, 80)
+    let text = winda.sys.Api.calloc(1024, 2)
+    winda.sys.w32(info, 80)
+    let count = std.num.max(winda.sys.Api.popup_count(pop), 0).to_u64()
+    let first = winda.sys.r64(c + 8)
+    let name_wide: u32 = 0
+    let keys_wide: u32 = 0
+    let marks = false
+    let bare: Vec<str> = if winda.sys.r32(c + 48) == 1 { without_picture() } else { [] }
+    for i in 0..count {
+        // Type, picture, text, data, marks, submenu and state
+        winda.sys.w32(info + 4, 0x1ED)
+        winda.sys.w64(info + 56, text)
+        winda.sys.w32(info + 64, 1024)
+        winda.sys.w16(text, 0)
+        let n = winda.sys.r64(c + 8)
+        if n >= MOST_ROWS || winda.sys.Api.popup_item(pop, i.to_u32(), 1, info) == 0 { continue }
+        let kind = winda.sys.r32(info + 8)
+        // Some programs give their picture as the mark of an entry that is off.
+        marks = marks || winda.sys.r32(info + 12) & 8 != 0
+        let picture = if winda.sys.r64(info + 72) != 0 { winda.sys.r64(info + 72) } else if kind & 0x100 == 0 { winda.sys.r64(info + 40) } else { 0 }
+        if kind & 0x100 != 0 {
+            // The shell adds some pictures only when the menu opens.
+            let known = winda.sys.r64(info + 48)
+            if picture != 0 && ours(c, known) {
+                take_picture(known, picture)
+                winda.sys.w32(info + 4, 0x80)
+                winda.sys.w64(info + 72, 0)
+                let _ = winda.sys.Api.popup_change(pop, i.to_u32(), 1, info)
+            }
+            continue
+        }
+        let r = winda.sys.Api.calloc(1, 80)
+        let parts = winda.sys.text(text).split("\t")
+        winda.sys.w64(r, winda.sys.wide(if parts.len() > 0 { parts[0] } else { "" }))
+        if parts.len() > 1 { winda.sys.w64(r + 8, winda.sys.wide(parts[1])) }
+        winda.sys.w64(r + 24, winda.sys.r64(info + 48))
+        let opens = winda.sys.r64(info + 24) != 0
+        let look: u32 = (if kind & 0x800 != 0 { LINE } else { 0 }) | (if opens { OPENS } else { 0 }) | (if kind & 0x200 != 0 { ROUND } else { 0 }) | (if i + 1 == count { LAST } else { 0 })
+        winda.sys.w32(r + 32, look)
+        if !bare.contains(plain(winda.sys.text(winda.sys.r64(r)))) { take_picture(r, picture) }
+        winda.sys.w32(r + 40, if look & LINE != 0 { px(c, 7) } else if i == 0 || i + 1 == count { px(c, 25) } else { px(c, 24) })
+        winda.sys.w32(r + 52, i.to_u32())
+        winda.sys.w64(r + 56, pop)
+        name_wide = std.num.max(name_wide, text_wide(c, winda.sys.r64(c + 24), winda.sys.r64(r)))
+        if parts.len() > 1 { keys_wide = std.num.max(keys_wide, text_wide(c, winda.sys.r64(c + 24), winda.sys.r64(r + 8))) }
+        winda.sys.w64(c + HEAD_BYTES + n * 8, r)
+        winda.sys.w64(c + 8, n + 1)
+        // Type, data and no picture, which would set the height of the row
+        winda.sys.w32(info + 4, 0x1A0)
+        winda.sys.w64(info + 72, 0)
+        winda.sys.w32(info + 8, kind | 0x100)
+        winda.sys.w64(info + 48, r)
+        let _ = winda.sys.Api.popup_change(pop, i.to_u32(), 1, info)
+    }
+    // The size of MENUINFO, then its style. A menu without MNS_CHECKORBMP has a second column for marks, which is narrower when nothing has one.
+    winda.sys.w32(info, 40)
+    winda.sys.w32(info + 4, 0x10)
+    let _ = winda.sys.Api.popup_look(pop, info)
+    let two = winda.sys.r32(info + 8) & 0x4000000 == 0
+    let wide = name_wide + keys_wide + px(c, if keys_wide > 0 { 40 } else { 64 }) + (if !two { 0 } else if marks { px(c, 24) } else { px(c, 14) })
+    for i in first..winda.sys.r64(c + 8) { winda.sys.w32(winda.sys.r64(c + HEAD_BYTES + i * 8) + 36, wide) }
+    winda.sys.Api.free(text)
+    winda.sys.Api.free(info)
+}
+
+priv fn ours(c: u64, data: u64) -> bool needs { std.Unsafe } {
+    for i in 0..winda.sys.r64(c + 8) { if winda.sys.r64(c + HEAD_BYTES + i * 8) == data { return true } }
+    false
+}
+
+/// WM_MEASUREITEM. False when the row is not ours.
+pub fn measure(c: u64, l: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    let r = winda.sys.r64(l + 24)
+    if winda.sys.r32(l) != 1 || !ours(c, r) { return false }
+    // Windows adds the width of a check mark without its edge.
+    let extra = winda.sys.Api.metric(71) - 1
+    winda.sys.w32(l + 12, (winda.sys.r32(r + 36).to_i32() - extra).to_u32())
+    winda.sys.w32(l + 16, winda.sys.r32(r + 40))
+    true
+}
+
+/// Four numbers of a RECT.
+priv fn box_at(p: u64, x: i32, y: i32, x2: i32, y2: i32) needs { std.Unsafe } {
+    let k: u64 = 0
+    for v in [x, y, x2, y2] { std.ffi.MutPtr.from_raw<i32>(p + k).write(v); k += 4 }
+}
+
+/// Whether the pointer is on a row. A row chosen with the keyboard has a frame instead of a fill.
+priv fn pointed(r: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    let b = winda.sys.Api.calloc(1, 24)
+    let _ = winda.sys.Api.cursor_pos(b + 16)
+    let x = int(b + 16)
+    let y = int(b + 20)
+    let on = winda.sys.Api.popup_place(0, winda.sys.r64(r + 56), winda.sys.r32(r + 52), b) != 0 && x >= int(b) && x < int(b + 8) && y >= int(b + 4) && y < int(b + 12)
+    winda.sys.Api.free(b)
+    on
+}
+
+/// Whether a row is what a double click does. Its text is bold.
+priv fn main_row(r: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    let info = winda.sys.Api.calloc(1, 80)
+    winda.sys.w32(info, 80)
+    winda.sys.w32(info + 4, 1)
+    let on = winda.sys.Api.popup_item(winda.sys.r64(r + 56), winda.sys.r32(r + 52), 1, info) != 0 && winda.sys.r32(info + 12) & 0x1000 != 0
+    winda.sys.Api.free(info)
+    on
+}
+
+/// Draws a picture with transparency, half as solid for a gray entry.
+priv fn blend(dc: u64, bmp: u64, x: i32, y: i32, w: i32, h: i32, from_w: i32, from_h: i32, gray: bool) needs { std.Unsafe, winda.sys.Api } {
+    let on = winda.sys.Api.dc_like(dc)
+    let old = winda.sys.Api.dc_use(on, bmp)
+    let _ = winda.sys.Api.dc_blend(dc, x, y, w, h, on, 0, 0, from_w, from_h, if gray { 0x1660000 } else { 0x1FF0000 })
+    let _ = winda.sys.Api.dc_use(on, old)
+    let _ = winda.sys.Api.dc_drop(on)
+}
+
+/// Writes a text over what is there. Windows smooths it in gray only on a picture with transparency.
+priv fn write(c: u64, dc: u64, gray: bool, font: u64, s: u64, how: u32, x: i32, y: i32, x2: i32, y2: i32) needs { std.Unsafe, winda.sys.Api } {
+    let w = x2 - x
+    let h = y2 - y
+    if w <= 0 || h <= 0 { return }
+    let bits = winda.sys.Api.calloc((w * h).to_u64(), 4)
+    let bmp = winda.shell.bitmap_of(bits, w.to_u64(), h.to_u64())
+    winda.sys.Api.free(bits)
+    let on = winda.sys.Api.dc_like(dc)
+    let old = winda.sys.Api.dc_use(on, bmp)
+    let old_font = winda.sys.Api.dc_use(on, font)
+    // DTTOPTS with DTT_COMPOSITED and DTT_TEXTCOLOR, and the area after it. The row of the theme has a font of its own, so no part is named.
+    let o = winda.sys.Api.calloc(1, 96)
+    winda.sys.w32(o, 72)
+    winda.sys.w32(o + 4, 0x2001)
+    winda.sys.w32(o + 8, if winda.sys.r32(c + 52) == 1 { 0xFFFFFF } else { 0 })
+    box_at(o + 80, 0, 0, w, h)
+    let _ = winda.sys.Api.theme_text(winda.sys.r64(c + 16), on, 0, 0, s, -1, how, o + 80, o)
+    let _ = winda.sys.Api.dc_blend(dc, x, y, w, h, on, 0, 0, w, h, if gray { 0x15D0000 } else { 0x1FF0000 })
+    winda.sys.Api.free(o)
+    let _ = winda.sys.Api.dc_use(on, old_font)
+    let _ = winda.sys.Api.dc_use(on, old)
+    let _ = winda.sys.Api.dc_drop(on)
+    let _ = winda.sys.Api.gdi_free(bmp)
+}
+
+/// Gives the edge around the rows their color. A dark menu gets a line around it too, since its theme has a much brighter one.
+priv fn frame(dc: u64, back: u64, side: i32, dark: bool) needs { std.Unsafe, winda.sys.Api } {
+    let hwnd = winda.sys.Api.window_of(dc)
+    if hwnd == 0 { return }
+    let b = winda.sys.Api.calloc(1, 16)
+    let _ = winda.sys.Api.window_box(hwnd, b)
+    let w = int(b + 8) - int(b)
+    let h = int(b + 12) - int(b + 4)
+    let on = winda.sys.Api.window_dc(hwnd)
+    for e in [(1i32, 1i32, w - 1, side), (1, h - side, w - 1, h - 1), (1, 1, side, h - 1), (w - side, 1, w - 1, h - 1)] { box_at(b, e.0, e.1, e.2, e.3); let _ = winda.sys.Api.dc_fill(on, b, back) }
+    let brush = winda.sys.Api.brush_new(0x4B4B4B)
+    if !dark { let _ = winda.sys.Api.gdi_free(brush); let _ = winda.sys.Api.dc_free(hwnd, on); winda.sys.Api.free(b); return }
+    for e in [(0i32, 0i32, w, 1i32), (0, h - 1, w, h), (0, 0, 1, h), (w - 1, 0, w, h)] { box_at(b, e.0, e.1, e.2, e.3); let _ = winda.sys.Api.dc_fill(on, b, brush) }
+    // The corner: column, row and shade
+    for q in [(0i32, 0i32, 0x2Eu32), (1, 0, 0x30), (2, 0, 0x3E), (3, 0, 0x47), (1, 1, 0x47), (2, 1, 0x42), (3, 1, 0x34)] {
+        for p in [(q.0, q.1), (q.1, q.0)] {
+            for z in [(p.0, p.1), (w - 1 - p.0, p.1), (p.0, h - 1 - p.1), (w - 1 - p.0, h - 1 - p.1)] { let _ = winda.sys.Api.dc_dot(on, z.0, z.1, q.2 * 0x10101) }
+        }
+    }
+    let _ = winda.sys.Api.gdi_free(brush)
+    let _ = winda.sys.Api.dc_free(hwnd, on)
+    winda.sys.Api.free(b)
+}
+
+/// WM_DRAWITEM. 0 when the row is not ours, 1 when it is drawn, 2 when the shell still has to draw its picture with `l`.
+pub fn draw(c: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let r = winda.sys.r64(l + 56)
+    if winda.sys.r32(l) != 1 || !ours(c, r) { return 0 }
+    let look = winda.sys.r32(r + 32)
+    let state = winda.sys.r32(l + 16)
+    let dc = winda.sys.r64(l + 32)
+    let theme = winda.sys.r64(c + 16)
+    let x = int(l + 40)
+    let y = int(l + 44)
+    let x2 = int(l + 48)
+    let y2 = int(l + 52)
+    let gray = state & 6 != 0
+    let picked = state & 1 != 0
+    // The rows of 25 pixels have the extra one at the edge of the menu.
+    let tall = px(c, 24).to_i32()
+    let top = if y2 - y > tall && look & LAST == 0 { y2 - tall } else { y }
+    let b = winda.sys.Api.calloc(1, 16)
+    defer winda.sys.Api.free(b)
+    let _ = winda.sys.Api.dc_fill(dc, l + 40, winda.sys.r64(c + 56))
+    if look & LINE != 0 {
+        box_at(b, x + at(c, 8), y + at(c, 1), x2 - at(c, 8), y + at(c, 6))
+        let _ = winda.sys.Api.theme_draw(theme, dc, DIVIDER, 0, b, 0)
+        let _ = winda.sys.Api.dc_cut(dc, x, y, x2, y2)
+        return 1
+    }
+    if picked {
+        let mouse = pointed(r)
+        let side = if mouse { 0 } else { at(c, 1) }
+        box_at(b, x + side, top + at(c, 1), x2 - side, top + tall - at(c, 1))
+        let _ = winda.sys.Api.theme_draw(theme, dc, if mouse { ROW } else { KEY_ROW }, if !mouse { 1 } else if gray { 4 } else { 2 }, b, 0)
+    }
+    if winda.sys.r32(r + 44) == 0 && state & 8 != 0 {
+        let side = at(c, 16)
+        box_at(b, x + at(c, 8), top + at(c, 4), x + at(c, 8) + side, top + at(c, 4) + side)
+        let _ = winda.sys.Api.theme_draw(theme, dc, MARK, (if look & ROUND != 0 { 3 } else { 1 }) + (if gray { 1 } else { 0 }), b, 0)
+    }
+    if winda.sys.r64(r + 16) != 0 {
+        let w = winda.sys.r32(r + 44).to_i32()
+        let h = winda.sys.r32(r + 48).to_i32()
+        blend(dc, winda.sys.r64(r + 16), x + at(c, 8) + (at(c, 16) - w) / 2, top + (tall - h) / 2, w, h, w, h, gray)
+    }
+    // DT_VCENTER and DT_SINGLELINE, and DT_HIDEPREFIX when the letters have no line
+    let how: u32 = 0x24 | (if state & 0x100 != 0 { 0x100000 } else { 0 })
+    write(c, dc, gray, winda.sys.r64(c + (if main_row(r) { 32 } else { 24 })), winda.sys.r64(r), how, x + at(c, 32), top, x2, top + tall)
+    if winda.sys.r64(r + 8) != 0 { write(c, dc, gray, winda.sys.r64(c + 24), winda.sys.r64(r + 8), how, x2 - at(c, 24) - text_wide(c, winda.sys.r64(c + 24), winda.sys.r64(r + 8)).to_i32(), top, x2, top + tall) }
+    if look & OPENS != 0 {
+        blend(dc, winda.sys.r64(c + 40), x2 - at(c, 15), top + at(c, 7), at(c, 6), at(c, 10), 6, 10, gray)
+    }
+    frame(dc, winda.sys.r64(c + 56), at(c, 3), winda.sys.r32(c + 52) == 1)
+    if look & ASKS != 0 { return 2 }
+    // Windows would add an arrow of its own.
+    let _ = winda.sys.Api.dc_cut(dc, x, y, x2, y2)
+    1
+}
+
+/// Gives the shell the place of its picture in a row that [[draw]] answered with 2, as a DRAWITEMSTRUCT. The caller frees it.
+pub fn picture_job(c: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let r = winda.sys.r64(l + 56)
+    let j = winda.sys.Api.calloc(1, 64)
+    let _ = winda.sys.Api.copy(j, l, 64)
+    let x = int(l + 40) + px(c, 8).to_i32()
+    let y = int(l + 44) + px(c, 4).to_i32()
+    let side = px(c, 16).to_i32()
+    box_at(j + 40, x, y, x + side, y + side)
+    winda.sys.w64(j + 56, winda.sys.r64(r + 24))
+    j
+}
+
+/// After the shell drew its picture.
+pub fn finish(l: u64) needs { std.Unsafe, winda.sys.Api } { let _ = winda.sys.Api.dc_cut(winda.sys.r64(l + 32), int(l + 40), int(l + 44), int(l + 48), int(l + 52)) }
+
+/// WM_MENUCHAR: the row whose marked letter was typed. Several rows with one letter are only selected, in turn. 0 when there is none.
+pub fn letter(c: u64, w: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let cell = winda.sys.Api.calloc(1, 8)
+    winda.sys.w16(cell, (w & 0xFFFF).to_u16())
+    let want = std.text.lower(winda.sys.text(cell))
+    winda.sys.Api.free(cell)
+    if want == "" { return 0 }
+    let hits: Vec<u32> = []
+    let now: i64 = -1
+    let info = winda.sys.Api.calloc(1, 80)
+    winda.sys.w32(info, 80)
+    for i in 0..winda.sys.r64(c + 8) {
+        let r = winda.sys.r64(c + HEAD_BYTES + i * 8)
+        if winda.sys.r64(r + 56) != l { continue }
+        winda.sys.w32(info + 4, 1)
+        let _ = winda.sys.Api.popup_item(l, winda.sys.r32(r + 52), 1, info)
+        if winda.sys.r32(info + 12) & 0x80 != 0 { now = winda.sys.r32(r + 52).to_i64() }
+        if marked(winda.sys.text(winda.sys.r64(r))) == want { hits.push(winda.sys.r32(r + 52)) }
+    }
+    winda.sys.Api.free(info)
+    if hits.len() == 0 { return 0 }
+    // MNC_EXECUTE and MNC_SELECT
+    if hits.len() == 1 { return 0x20000 | hits[0].to_u64() }
+    for h in hits { if h.to_i64() > now { return 0x30000 | h.to_u64() } }
+    0x30000 | hits[0].to_u64()
+}
+
+/// The letter after a "&", or the first one.
+priv fn marked(name: str) -> str {
+    let i: u64 = 0
+    let at: u64 = 0
+    while i + 1 < name.len() {
+        if name.byte(i) == '&' { if name.byte(i + 1) != '&' { at = i + 1; break }; i += 1 }
+        i += 1
+    }
+    let j = at + 1
+    while j < name.len() && !name.is_char_boundary(j) { j += 1 }
+    if at >= name.len() { "" } else { std.text.lower(name[at..j].clone()) }
+}
+
+test "letters that open an entry" {
+    assert marked("Otwó&rz za pomocą") == "r"
+    assert marked("7-Zip") == "7"
+    assert marked("A && &B") == "b"
+    assert marked("&Śledź") == "ś"
+    assert marked("") == ""
+    assert plain("A && &B") == "A & B"
+}

@@ -1,6 +1,7 @@
 ﻿# Starts build\winda.exe on a copy of the sample folder and runs steps against it. Start it through hidden.ps1.
 # Steps, one per line:
 #   invoke:NAME  last:NAME (the rightmost menu entry of that name)  select:NAME  add:NAME  menu:NAME  set:NAME=TEXT  key:VK  wait:MS  drop:N (the filter arrow of column N)  ls  need:FILE (stops unless the test folder has it)  tree:TEXT  shot:FILE  folder:PATH (first line only)
+#   rclick:X,Y (a right click in the native file list)  dialog:FILE (a picture of the open dialog)  press:ID (a button of the dialog)  dkey:VK (a key for the list in the dialog)  bars (how far each list scrolls)
 param([Parameter(Mandatory)][string[]]$Steps, [string]$Exe = "$PSScriptRoot\..\build\winda.exe", [switch]$Native)
 $ErrorActionPreference = 'Stop'
 $work = [IO.Path]::GetFullPath("$PSScriptRoot\..\build\work-$PID")
@@ -32,6 +33,25 @@ public static class D {
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out R p);
   [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint t, byte[] i);
   public static string Mouse(IntPtr top, uint m, int w) { uint q; uint t = GetWindowThreadProcessId(top, out q); var i = new byte[72]; i[0] = 72; GetGUIThreadInfo(t, i); var c = (IntPtr)BitConverter.ToInt64(i, 24); R p; bool ok = GetCursorPos(out p); PostMessage(c, m, (IntPtr)w, IntPtr.Zero); return "capture " + c + " " + Cls(c) + " cursor " + ok + " " + p.L + "," + p.T; }
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr m);
+  [DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr h, IntPtr m, uint i, out R r);
+  [DllImport("user32.dll")] public static extern bool GetMenuInfo(IntPtr m, int[] i);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMenuItemInfo(IntPtr m, uint i, bool p, long[] x);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+  [StructLayout(LayoutKind.Sequential)] public struct WC { public int a; public IntPtr p; public IntPtr n; }
+  [DllImport("user32.dll")] public static extern bool GetWindowCompositionAttribute(IntPtr h, ref WC d);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr m, uint i, StringBuilder s, int n, uint f);
+  [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateFont(int h, int w, int e, int o, int b, uint i, uint u, uint s, uint c, uint p, uint q, uint l, uint f, string n);
+  [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr d, IntPtr o);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr d);
+  [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern bool GetTextExtentPoint32(IntPtr d, string s, int n, out long z);
+  public static int Wide(string s, bool bold) { var d = CreateCompatibleDC(IntPtr.Zero); SelectObject(d, CreateFont(-12, 0, 0, 0, bold ? 700 : 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")); long z; GetTextExtentPoint32(d, s, s.Length, out z); return (int)z; }
+  public static List<string> Menus() { var o = new List<string>(); EnumWindows((h, l) => { if (Cls(h) != "#32768" || !IsWindowVisible(h)) return true; R r; GetWindowRect(h, out r); var m = SendMessage(h, 0x1E1, IntPtr.Zero, IntPtr.Zero); var i = new int[10]; i[0] = 40; i[1] = unchecked((int)0x8000001F); GetMenuInfo(m, i);
+    var b = Marshal.AllocHGlobal(16); for (int k = 0; k < 4; k++) Marshal.WriteInt32(b, k * 4, 0); var d = new WC { a = 19, p = b, n = (IntPtr)16 }; bool got = GetWindowCompositionAttribute(h, ref d); string ac = got + " " + Marshal.ReadInt32(b) + " " + Marshal.ReadInt32(b, 4).ToString("x") + " " + Marshal.ReadInt32(b, 8).ToString("x");
+    string at = ""; foreach (int k in new[] { 1, 2, 9, 14, 20, 33, 34, 35, 36, 37, 38 }) { int v; int e = DwmGetWindowAttribute(h, k, out v, 4); at += " " + k + "=" + (e == 0 ? v.ToString("x") : "!" + e.ToString("x")); }
+    o.Add("menu " + r.L + "," + r.T + " " + (r.Ri - r.L) + "x" + (r.B - r.T) + " style=" + i[2].ToString("x") + " max=" + i[3] + " accent=" + ac + " style=" + GetWindowLong(h, -16).ToString("x") + " ex=" + GetWindowLong(h, -20).ToString("x") + " dwm" + at);
+    for (uint n = 0; n < GetMenuItemCount(m); n++) { R q; GetMenuItemRect(IntPtr.Zero, m, n, out q); var u = new StringBuilder(300); GetMenuString(m, n, u, 300, 0x400); var v2 = u.ToString().Replace("&", "").Split((char)9); var x = new long[10]; x[0] = 80 | (0x1A3L << 32); GetMenuItemInfo(m, n, true, x); o.Add("  " + n + " " + (q.L - r.L) + "," + (q.T - r.T) + " " + (q.Ri - q.L) + "x" + (q.B - q.T) + " type=" + (x[1] & 0xFFFFFFFF).ToString("x") + " state=" + (x[1] >> 32).ToString("x") + " id=" + (x[2] & 0xFFFFFFFF).ToString("x") + " data=" + (x[6] != 0) + " bmp=" + x[9].ToString("x") + " '" + string.Join("|", v2) + "' " + string.Join("+", Array.ConvertAll(v2, z => Wide(z, false).ToString()))); } return true; }, IntPtr.Zero); return o; }
   public static string Cls(IntPtr h) { var s = new StringBuilder(200); GetClassName(h, s, 200); return s.ToString(); }
   public static List<IntPtr> Tops(uint pid) { var o = new List<IntPtr>(); EnumWindows((h, l) => { uint q; GetWindowThreadProcessId(h, out q); R r; GetWindowRect(h, out r); if (q == pid && IsWindowVisible(h) && r.Ri - r.L > 20) o.Add(h); return true; }, IntPtr.Zero); return o; }
   public static IntPtr Named(string cls) { IntPtr f = IntPtr.Zero; EnumWindows((h, l) => { if (Cls(h) == cls && IsWindowVisible(h)) { f = h; return false; } return true; }, IntPtr.Zero); return f; }
@@ -82,6 +102,8 @@ try {
         close { [void][D]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); if ($p.WaitForExit(8000)) { "exit code {0:x}" -f $p.ExitCode } else { "still open" } }
         click { $x, $y = $arg -split ","; $l = [IntPtr](([int]$y -shl 16) -bor [int]$x); foreach ($n in "InputSiteWindowClass", "Microsoft.UI.Content.DesktopChildSiteBridge") { $c = [D]::Child($h, $n); foreach ($m in @(0x200, 0), @(0x201, 1), @(0x202, 0)) { [void][D]::PostMessage($c, $m[0], [IntPtr]$m[1], $l); Start-Sleep -Milliseconds 60 } } }
         hscroll { $q = $null; foreach ($e in (Find-All)) { if ($e.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$q) -and $q.Current.HorizontallyScrollable) { $q.SetScrollPercent([double]$arg, -1); "scrolled $($e.Current.AutomationId)" } } }
+        bars { $q = $null; foreach ($e in (Find-All)) { if ($e.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$q)) { $c = $q.Current; "bars $($e.Current.AutomationId) $($e.Current.BoundingRectangle) across $($c.HorizontallyScrollable) $($c.HorizontalViewSize) at $($c.HorizontalScrollPercent) down $($c.VerticallyScrollable) $($c.VerticalViewSize) at $($c.VerticalScrollPercent)" } } }
+        menus { [D]::Menus() }
         drops { [D]::Drops($h) }
         wins { [D]::Tops($p.Id) | % { "win $_ $([D]::Cls($_))" } }
         tree { Find-All | ? { $_.Current.Name -like "*$arg*" } | % { $c = $_.Current; "  $($c.ControlType.ProgrammaticName) '$($c.Name)' #$($c.AutomationId) $($c.BoundingRectangle)" } }

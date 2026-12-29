@@ -2919,7 +2919,7 @@ priv fn key_point(s: State) -> u64 needs { std.Unsafe, Os } {
                 found = true
                 let icons = mode(s) < SMALL
                 x = c.x + (if icons { c.w / 2.0 } else { 13.0 })
-                y = c.y + (if icons { tile_px(mode(s)) / 2.0 + 2.0 } else { std.num.min(c.h / 2.0 + 1.5, 28.0) })
+                y = c.y + (if icons { tile_px(mode(s)) / 2.0 + 2.0 } else { std.num.min(c.h / 2.0 + (if mode(s) == DETAILS { 2.5 } else { 1.5 }), 28.0) })
             }
             winda.sys.release(c.el)
         }
@@ -3165,7 +3165,16 @@ priv fn cols_changed(mut s: State) needs { std.Unsafe, Os } {
 /// What File Explorer adds to the classic menu of the open folder.
 pub fn menu_extra(mut s: State) -> Vec<winda.shell.Extra> needs { std.Unsafe, Os } {
     let out: Vec<winda.shell.Extra> = []
-    if selected(s).len() > 0 { return out }
+    let picks = selected(s)
+    // The shell's menu has the commands of packaged apps, such as Terminal, only once they are loaded.
+    for c in s.commands { winda.sys.release(c) }
+    s.commands = []
+    for c in app_commands(mut s, picks) { if c.title == "" { continue } }
+    if picks.len() == 1 && s.items[picks[0]].folder && !in_zip(s.tabs[s.cur].place) {
+        out.push(extra(0, t(s, "Open in new &tab", "Otwórz na nowej ka&rcie"), OPEN_TAB, false))
+        out.push(extra(0, t(s, "Open in n&ew window", "Otwórz &w nowym oknie"), OPEN_WINDOW, false))
+    }
+    if picks.len() > 0 { return out }
     let m = mode(s)
     out.push(extra(0, t(s, "&View", "W&idok"), 0, false))
     // The access keys of File Explorer's own menu.
@@ -3198,10 +3207,6 @@ pub fn menu_extra(mut s: State) -> Vec<winda.shell.Extra> needs { std.Unsafe, Os
             out.push(extra(0, "${p.2}${winda.shell.undo_word(p.0)}\t${p.3}", p.1, false))
         }
     }
-    // The shell's menu has the commands of packaged apps, such as Terminal, only once they are loaded.
-    for c in s.commands { winda.sys.release(c) }
-    s.commands = []
-    for c in app_commands(mut s, []) { if c.title == "" { continue } }
     out
 }
 

@@ -795,7 +795,7 @@ priv fn dark_apps() -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
 }
 
 /// Shows a menu of our own entries at the pointer or at a point of the screen. Returns the number of the one picked, or 0.
-pub fn plain_menu(entries: Vec<Extra>, hwnd: u64, point: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+pub fn plain_menu(entries: Vec<Extra>, hwnd: u64, proc: u64, point: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let pop = winda.sys.Api.popup_new()
     for i in 0..entries.len() {
         let x = entries[i]
@@ -803,13 +803,16 @@ pub fn plain_menu(entries: Vec<Extra>, hwnd: u64, point: u64) -> u64 needs { std
         let _ = winda.sys.Api.popup_insert(pop, i.to_u32(), 0x400 | (if x.text == "" { 0x800 } else { 0 }) | (if x.on { 8 } else { 0 }) | (if x.gray { 1 } else { 0 }), x.id, text)
         winda.sys.Api.free(text)
     }
-    dress(pop)
+    let look = winda.menu.open(0, hwnd, dark_apps())
+    winda.menu.dress(look, pop)
+    let _ = winda.sys.Api.hook_on(hwnd, proc, 1, look)
     let c = winda.sys.Api.calloc(1, 8)
     winda.sys.w64(c, point)
     let id = winda.sys.Api.popup_track(pop, 0x100, std.ffi.MutPtr.from_raw<i32>(c).read(), std.ffi.MutPtr.from_raw<i32>(c + 4).read(), hwnd, 0).to_i64().to_u64()
     winda.sys.Api.free(c)
-    undress(pop)
+    let _ = winda.sys.Api.hook_off(hwnd, proc, 1)
     let _ = winda.sys.Api.popup_free(pop)
+    winda.menu.close(look)
     id
 }
 
@@ -910,7 +913,7 @@ priv fn pixels(bmp: u64) -> Picture needs { std.Unsafe, winda.sys.Api } {
     p
 }
 
-priv fn copy_pixels(bmp: u64) -> Picture needs { std.Unsafe, winda.sys.Api } {
+pub fn copy_pixels(bmp: u64) -> Picture needs { std.Unsafe, winda.sys.Api } {
     let info = winda.sys.Api.calloc(1, 128)
     let _ = winda.sys.Api.gdi_info(bmp, 32, info)
     let w = winda.sys.r32(info + 4)
@@ -1192,11 +1195,8 @@ pub fn old_menus() -> bool needs { std.Unsafe, winda.sys.Api } {
 /// An entry that File Explorer adds to the classic menu itself. `depth` 1 puts it in the submenu above it; no text is a line.
 pub struct Extra { pub depth: u64, pub text: str, pub id: u64, pub on: bool, pub gray: bool }
 
-/// The height of a picture that makes a menu row 24 pixels high, as in File Explorer. Windows' own rows have 22.
-const ROW_PICTURE: u64 = 18
-
 /// A bitmap with transparency from rows of pixels, top first.
-priv fn bitmap_of(bits: u64, w: u64, h: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+pub fn bitmap_of(bits: u64, w: u64, h: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
     let head = winda.sys.Api.calloc(1, 64)
     winda.sys.w32(head, 40)
     winda.sys.w32(head + 4, w.to_u32())
@@ -1206,79 +1206,6 @@ priv fn bitmap_of(bits: u64, w: u64, h: u64) -> u64 needs { std.Unsafe, winda.sy
     if bmp != 0 { let _ = winda.sys.Api.copy(winda.sys.r64(head + 48), bits, w * h * 4) }
     winda.sys.Api.free(head)
     bmp
-}
-
-/// Gives every entry of a menu a picture of [[ROW_PICTURE]] pixels, transparent around the one it had. [[undress]] frees them.
-priv fn dress(pop: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
-    let dark = dark_apps()
-    let info = winda.sys.Api.calloc(1, 80)
-    winda.sys.w32(info, 80)
-    for i in 0..std.num.max(winda.sys.Api.popup_count(pop), 0).to_u64() {
-        // Type, state and picture.
-        winda.sys.w32(info + 4, 0x181)
-        if winda.sys.Api.popup_item(pop, i.to_u32(), 1, info) == 0 || winda.sys.r32(info + 8) & 0x900 != 0 { continue }
-        let had = winda.sys.r64(info + 72)
-        let dot = had == 0 && winda.sys.r32(info + 12) & 8 != 0
-        // Small numbers are Windows' own pictures, and -1 is one that the shell draws itself.
-        if had != 0 && (had < 12 || had == 0xFFFFFFFFFFFFFFFF) { continue }
-        let bits: u64 = 0
-        let w: u64 = if dot { 16 } else { 1 }
-        if had == 0 { bits = winda.sys.Api.calloc(ROW_PICTURE * w, 4) } else {
-            let p = copy_pixels(had)
-            if p.h.to_u64() >= ROW_PICTURE || p.w == 0 { winda.sys.Api.free(p.bits); continue }
-            w = p.w.to_u64()
-            bits = winda.sys.Api.calloc(ROW_PICTURE * w, 4)
-            let _ = winda.sys.Api.copy(bits + (ROW_PICTURE - p.h.to_u64()) / 2 * w * 4, p.bits, p.h.to_u64() * w * 4)
-            winda.sys.Api.free(p.bits)
-        }
-        // A gray entry draws even a transparent picture in gray. A white one is hard to see.
-        if had == 0 && !dot && winda.sys.r32(info + 12) & 3 != 0 { for k in 0..ROW_PICTURE * w { winda.sys.w32(bits + k * 4, if dark { 0xFF2C2C2C } else { 0xFFFFFFFF }) } }
-        let tick = dot && winda.sys.r32(info + 8) & 0x200 == 0
-        if tick {
-            // A check mark: column, row and how solid each pixel is.
-            for q in [(11u64, 6u64, 171u64), (12, 6, 139), (10, 7, 171), (11, 7, 171), (9, 8, 171), (10, 8, 171), (3, 9, 139), (4, 9, 171), (8, 9, 171), (9, 9, 171), (4, 10, 171), (5, 10, 171), (7, 10, 171), (8, 10, 171), (5, 11, 171), (6, 11, 224), (7, 11, 171), (6, 12, 72)] {
-                winda.sys.w32(bits + (q.1 * w + q.0) * 4, (if dark { q.2 * 0x01010101 } else { q.2 * 0x01000000 }).to_u32())
-            }
-        } else if dot {
-            // The mark of the entry that is on, which a picture would hide: a dot of 4 pixels without its corners.
-            for y in 0..4u64 { for x in 0..4u64 {
-                winda.sys.w32(bits + ((7 + y) * w + 6 + x) * 4, if (x == 0 || x == 3) && (y == 0 || y == 3) { if dark { 0x80808080 } else { 0x80000000 } } else if dark { 0xFFFFFFFF } else { 0xFF000000 })
-            } }
-        }
-        winda.sys.w32(info + 4, 0x80)
-        winda.sys.w64(info + 72, bitmap_of(bits, w, ROW_PICTURE))
-        // The state goes with it, or the menu would frame the picture.
-        if dot { winda.sys.w32(info + 4, 0x81); winda.sys.w32(info + 12, winda.sys.r32(info + 12) & 0xFFFFFFF7) }
-        let _ = winda.sys.Api.popup_change(pop, i.to_u32(), 1, info)
-        winda.sys.Api.free(bits)
-    }
-    winda.sys.Api.free(info)
-}
-
-/// Frees the pictures of [[dress]] in a menu and its submenus.
-priv fn undress(pop: u64) needs { std.Unsafe, winda.sys.Api } {
-    let info = winda.sys.Api.calloc(1, 80)
-    winda.sys.w32(info, 80)
-    for i in 0..std.num.max(winda.sys.Api.popup_count(pop), 0).to_u64() {
-        // Submenu and picture.
-        winda.sys.w32(info + 4, 0x84)
-        if winda.sys.Api.popup_item(pop, i.to_u32(), 1, info) == 0 { continue }
-        let sub = winda.sys.r64(info + 24)
-        let bmp = winda.sys.r64(info + 72)
-        if bmp >= 12 && bmp != 0xFFFFFFFFFFFFFFFF {
-            let c = winda.sys.Api.calloc(1, 32)
-            let _ = winda.sys.Api.gdi_info(bmp, 32, c)
-            if winda.sys.r32(c + 8).to_u64() == ROW_PICTURE {
-                winda.sys.w32(info + 4, 0x80)
-                winda.sys.w64(info + 72, 0)
-                let _ = winda.sys.Api.popup_change(pop, i.to_u32(), 1, info)
-                let _ = winda.sys.Api.gdi_free(bmp)
-            }
-            winda.sys.Api.free(c)
-        }
-        if sub != 0 { undress(sub) }
-    }
-    winda.sys.Api.free(info)
 }
 
 /// Takes out the entries that File Explorer leaves out of its classic menu, and a line that is then doubled.
@@ -1300,6 +1227,11 @@ priv fn leave_out(pop: u64) needs { std.Unsafe, winda.sys.Api } {
         if (line && after_line) || (!line && (name == "Udziel dostępu do" || name == "Give access to" || name == "Przywróć poprzednie wersje" || name == "Restore previous versions")) {
             // By position
             let _ = winda.sys.Api.popup_delete(pop, i, 0x400)
+        } else if !line && i > 0 && (name == "Umieść w bibliotece" || name == "Include in library") && winda.menu.replaced() {
+            // StartAllBack leaves it out, with the line before it.
+            let _ = winda.sys.Api.popup_delete(pop, i, 0x400)
+            if after_line { i -= 1; let _ = winda.sys.Api.popup_delete(pop, i, 0x400) }
+            after_line = false
         } else { after_line = line; i += 1 }
     }
     winda.sys.Api.free(text)
@@ -1340,7 +1272,8 @@ pub fn classic_menu(folder: u64, items: Vec<u64>, extra: Vec<Extra>, rename: u64
     if old_menus() { leave_out(pop) }
     // Only the menu of a file has a bold entry.
     if items.len() == 0 { let _ = winda.sys.Api.popup_no_default(pop, 0xFFFFFFFF, 0) }
-    let place: u32 = 0
+    // What File Explorer adds for a folder comes after its first entry, Open.
+    let place: u32 = if items.len() > 0 { 1 } else { 0 }
     let sub: u64 = 0
     let sub_at: u32 = 0
     for i in 0..extra.len() {
@@ -1364,9 +1297,10 @@ pub fn classic_menu(folder: u64, items: Vec<u64>, extra: Vec<Extra>, rename: u64
     let x = std.ffi.MutPtr.from_raw<i32>(at).read()
     let y = std.ffi.MutPtr.from_raw<i32>(at + 4).read()
     winda.sys.Api.free(at)
-    dress(pop)
-    defer undress(pop)
-    let _ = winda.sys.Api.hook_on(hwnd, proc, 1, menu)
+    let look = winda.menu.open(menu, hwnd, dark_apps())
+    defer winda.menu.close(look)
+    winda.menu.dress(look, pop)
+    let _ = winda.sys.Api.hook_on(hwnd, proc, 1, look)
     let id = winda.sys.Api.popup_track(pop, 0x100, x, y, hwnd, 0).to_i64().to_u64()
     let _ = winda.sys.Api.hook_off(hwnd, proc, 1)
     if id == 0 { return 0 }
@@ -1674,20 +1608,36 @@ pub fn setting(name: str, otherwise: u32) -> u32 needs { std.Unsafe, winda.sys.A
     v
 }
 
-/// Lets a menu answer a window message. False leaves the message to the window.
-pub fn menu_message(menu: u64, msg: u32, w: u64, l: u64, out: u64) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+/// Lets a menu answer a window message. `look` comes from [[winda.menu.open]]. False leaves the message to the window.
+pub fn menu_message(look: u64, msg: u32, w: u64, l: u64, out: u64) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let menu = winda.menu.owner(look)
     if msg == 0x117 {
         // The shell fills a submenu when it opens.
         let done = pass_on(menu, msg, w, l, out)
-        dress(w)
+        winda.menu.dress(look, w)
         return done
+    }
+    if msg == 0x2C && winda.menu.measure(look, l) { winda.sys.w64(out, 1); return true }
+    if msg == 0x2B {
+        let did = winda.menu.draw(look, l)
+        if did == 2 {
+            let j = winda.menu.picture_job(look, l)
+            let _ = pass_on(menu, msg, w, j, out)
+            winda.sys.Api.free(j)
+            winda.menu.finish(l)
+        }
+        if did > 0 { winda.sys.w64(out, 1); return true }
+    }
+    if msg == 0x120 {
+        let to = winda.menu.letter(look, w, l)
+        if to != 0 { winda.sys.w64(out, to); return true }
     }
     pass_on(menu, msg, w, l, out)
 }
 
 priv fn pass_on(menu: u64, msg: u32, w: u64, l: u64, out: u64) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     // WM_INITMENUPOPUP, WM_DRAWITEM, WM_MEASUREITEM, WM_MENUCHAR
-    if msg != 0x117 && msg != 0x2B && msg != 0x2C && msg != 0x120 { return false }
+    if menu == 0 || (msg != 0x117 && msg != 0x2B && msg != 0x2C && msg != 0x120) { return false }
     // IContextMenu3
     let m = winda.sys.cast(menu, "bcfce0a0-ec17-11d0-8d10-00a0c90f2719") ?? 0
     if m == 0 { return false }
