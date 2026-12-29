@@ -148,6 +148,35 @@ pub fn inner(list: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com 
     v
 }
 
+/// A named part of a template, up to `deep` levels down, or 0. The caller releases it.
+pub fn part(from: u64, name: str, deep: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let help = winda.sys.factory("Microsoft.UI.Xaml.Media.VisualTreeHelper", winda.api.VISUAL_TREE_HELPER_STATICS) ?? 0
+    if help == 0 { return 0 }
+    let top = winda.sys.cast(from, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
+    let row: Vec<u64> = [top]
+    let found: u64 = 0
+    for _ in 0..deep {
+        let below: Vec<u64> = []
+        for p in row {
+            if p == 0 { continue }
+            let n = (winda.sys.get1(help, winda.api.VISUAL_TREE_HELPER_STATICS_GET_CHILDREN_COUNT, p) ?? 0) & 0xFFFFFFFF
+            for i in 0..n {
+                let cell = winda.sys.Api.calloc(1, 8)
+                let _ = winda.sys.Com.c4(winda.sys.slot(help, winda.api.VISUAL_TREE_HELPER_STATICS_GET_CHILD), help, p, i, cell)
+                let c = winda.sys.r64(cell)
+                winda.sys.Api.free(cell)
+                if found == 0 && c != 0 && get_s(c, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_NAME) == name { found = c } else { below.push(c) }
+            }
+            winda.sys.release(p)
+        }
+        row = below
+        if found != 0 { break }
+    }
+    for p in row { winda.sys.release(p) }
+    winda.sys.release(help)
+    found
+}
+
 /// Child `i` of a panel.
 pub fn child(panel: u64, i: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let c = get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)

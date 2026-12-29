@@ -217,6 +217,10 @@ pub struct State {
     group_wide: Vec<f64> = []
     /// The scroll viewer of the icon views.
     tiles_view: u64 = 0
+    tiles_bar: u64 = 0
+    list_across: u64 = 0
+    list_deep: u64 = 1
+    thumb_in: u64 = 0
     new_menu: u64 = 0
     new_pop: u64 = 0
     new_ids: Vec<u64> = []
@@ -1190,6 +1194,8 @@ priv fn list_groups(mut s: State) -> bool needs { std.Unsafe, Os } {
         s.list_own = Vec.filled(s.items.len(), 80.0)
         s.group_wide = []
         s.list_w = 0.0
+        s.list_across = 0
+        s.list_deep = deep
         let sum: f64 = 0.0
         for g in 0..parts.len() {
             let x: f64 = 0.0
@@ -1208,6 +1214,7 @@ priv fn list_groups(mut s: State) -> bool needs { std.Unsafe, Os } {
             s.group_wide.push(wide)
             sum += wide
             let across = std.num.max((n + deep - 1) / deep, 1)
+            s.list_across += across
             let cell = (wide / across.to_f64()).to_u64().to_f64()
             if n > 0 { s.list_w = if s.list_w == 0.0 { cell } else { std.num.min(s.list_w, cell) } }
         }
@@ -1225,6 +1232,30 @@ priv fn list_bar(mut s: State, how: u64) needs { std.Unsafe, Os } {
     if s.tiles_view == 0 { return }
     winda.ui.set(s.tiles_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_PUT_HORIZONTAL_SCROLL_BAR_VISIBILITY, how)
     winda.ui.set(s.tiles_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_PUT_HORIZONTAL_SCROLL_MODE, if how == 0 { 0 } else { 1 })
+}
+
+/// Makes the thumb of the list's scroll bar as long as one column's share of it, as in File Explorer. The layout decides how far
+/// the list scrolls, so this runs on every tick.
+priv fn list_thumb(mut s: State) needs { std.Unsafe, Os } {
+    if mode(s) != LIST { return }
+    // A panel would fit another row under the titles of groups in a low window.
+    let panel = winda.ui.get(s.tiles, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
+    if panel != 0 {
+        if winda.ui.get(panel, winda.api.ITEMS_WRAP_GRID, winda.api.ITEMS_WRAP_GRID_GET_MAXIMUM_ROWS_OR_COLUMNS) & 0xFFFFFFFF != s.list_deep { winda.ui.set(panel, winda.api.ITEMS_WRAP_GRID, winda.api.ITEMS_WRAP_GRID_PUT_MAXIMUM_ROWS_OR_COLUMNS, s.list_deep) }
+        winda.sys.release(panel)
+    }
+    if s.tiles_view == 0 || s.list_across < 2 { return }
+    let far = winda.ui.get_f(s.tiles_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_SCROLLABLE_WIDTH)
+    let page = far / (s.list_across.to_f64() - 1.01)
+    if far <= 0.0 { return }
+    if s.tiles_bar == 0 { s.tiles_bar = winda.ui.part(s.tiles_view, "HorizontalScrollBar", 4) }
+    if s.tiles_bar == 0 { return }
+    // WinUI sets its own size after each new layout.
+    if winda.ui.get_f(s.tiles_bar, winda.api.SCROLL_BAR, winda.api.SCROLL_BAR_GET_VIEWPORT_SIZE) != page { s.thumb_in = 2; winda.ui.set_f(s.tiles_bar, winda.api.SCROLL_BAR, winda.api.SCROLL_BAR_PUT_VIEWPORT_SIZE, page) }
+    if s.thumb_in == 0 { return }
+    // The bar places its thumb again only when its own size changes, so it is one pixel shorter for one tick.
+    s.thumb_in -= 1
+    margins(s.tiles_bar, 0.0, 0.0, s.thumb_in.to_f64())
 }
 
 /// Shows the groups in an icon view. The data context of a header is its number.
@@ -3595,6 +3626,7 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.rename_at is .Some(_) { rename_fit(mut s) }
     if s.save_in > 0 { s.save_in -= 1; if s.save_in == 0 { save_look(s) } }
     follow(mut s)
+    list_thumb(mut s)
     if s.await_tiles > 0 {
         s.await_tiles -= 1
         let panel = winda.ui.get(s.tiles, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
