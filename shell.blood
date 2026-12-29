@@ -680,7 +680,10 @@ pub fn attributes(item: u64, mask: u32) -> u32 needs { std.Unsafe, winda.sys.Api
 priv fn entry(item: u64) -> Entry needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let a = attributes(item, IS_FOLDER | IS_ARCHIVE | IS_HIDDEN)
     // A ZIP file is both a folder and a file; File Explorer sorts it with the files.
-    Entry { item, name: display_name(item), folder: a & (IS_FOLDER | IS_ARCHIVE) == IS_FOLDER, hidden: a & IS_HIDDEN != 0 }
+    let name = display_name(item)
+    // Items in the Recycle Bin are called by their full old path. The column has only the name.
+    if name.contains("\\") { name = shown(item, COL_NAME) }
+    Entry { item, name, folder: a & (IS_FOLDER | IS_ARCHIVE) == IS_FOLDER, hidden: a & IS_HIDDEN != 0 }
 }
 
 /// Everything in a folder, in the shell's order.

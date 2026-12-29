@@ -162,6 +162,7 @@ pub fn dress(c: u64, pop: u64) needs { std.Unsafe, winda.sys.Api } {
     let first = winda.sys.r64(c + 8)
     let name_wide: u32 = 0
     let keys_wide: u32 = 0
+    let row_wide: u32 = 0
     let marks = false
     let bare: Vec<str> = if winda.sys.r32(c + 48) == 1 { without_picture() } else { [] }
     for i in 0..count {
@@ -199,8 +200,15 @@ pub fn dress(c: u64, pop: u64) needs { std.Unsafe, winda.sys.Api } {
         winda.sys.w32(r + 40, if look & LINE != 0 { px(c, 7) } else if i == 0 || i + 1 == count { px(c, 25) } else { px(c, 24) })
         winda.sys.w32(r + 52, i.to_u32())
         winda.sys.w64(r + 56, pop)
-        name_wide = std.num.max(name_wide, text_wide(c, winda.sys.r64(c + 24), winda.sys.r64(r)))
-        if parts.len() > 1 { keys_wide = std.num.max(keys_wide, text_wide(c, winda.sys.r64(c + 24), winda.sys.r64(r + 8))) }
+        // The entry of a double click is bold, and Windows leaves 10 pixels more for it.
+        let main = winda.sys.r32(info + 12) & 0x1000 != 0
+        let own = text_wide(c, winda.sys.r64(c + (if main { 32 } else { 24 })), winda.sys.r64(r)) + (if main { px(c, 10) } else { 0 })
+        name_wide = std.num.max(name_wide, own)
+        if parts.len() > 1 {
+            let keys = text_wide(c, winda.sys.r64(c + 24), winda.sys.r64(r + 8))
+            keys_wide = std.num.max(keys_wide, keys)
+            row_wide = std.num.max(row_wide, own + keys)
+        }
         winda.sys.w64(c + HEAD_BYTES + n * 8, r)
         winda.sys.w64(c + 8, n + 1)
         // Type, data and no picture, which would set the height of the row
@@ -215,7 +223,7 @@ pub fn dress(c: u64, pop: u64) needs { std.Unsafe, winda.sys.Api } {
     winda.sys.w32(info + 4, 0x10)
     let _ = winda.sys.Api.popup_look(pop, info)
     let two = winda.sys.r32(info + 8) & 0x4000000 == 0
-    let wide = name_wide + keys_wide + px(c, if keys_wide > 0 { 40 } else { 64 }) + (if !two { 0 } else if marks { px(c, 24) } else { px(c, 14) })
+    let wide = if keys_wide > 0 { std.num.max(name_wide + px(c, 74), row_wide + px(c, 94)) } else { name_wide + px(c, 64) } + (if !two { 0 } else if marks { px(c, 24) } else { px(c, 14) })
     for i in first..winda.sys.r64(c + 8) { winda.sys.w32(winda.sys.r64(c + HEAD_BYTES + i * 8) + 36, wide) }
     winda.sys.Api.free(text)
     winda.sys.Api.free(info)

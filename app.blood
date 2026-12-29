@@ -126,6 +126,9 @@ const VIEW_SUB: u64 = 160
 const SORT_SUB: u64 = 161
 const GROUP_SUB: u64 = 162
 const NEW_SUB: u64 = 163
+const EMPTY_BIN: u64 = 164
+const RESTORE_ALL: u64 = 165
+const RESTORE: u64 = 166
 const NEW_ITEM: u64 = 200
 const EXTENSION: u64 = 400
 
@@ -908,7 +911,8 @@ priv fn order(mut s: State) needs { std.Unsafe, Os } {
         }
         return
     }
-    if s.tabs[s.cur].place.starts_with("::{") && s.tabs[s.cur].place != LIBRARIES && !s.tabs[s.cur].place.starts_with(COMPUTER) { return }
+    let bin = s.tabs[s.cur].place == BIN
+    if s.tabs[s.cur].place.starts_with("::{") && !bin && s.tabs[s.cur].place != LIBRARIES && !s.tabs[s.cur].place.starts_with(COMPUTER) { return }
     if s.tabs[s.cur].place == COMPUTER && s.sort == winda.shell.COL_NAME && !s.desc { return }
     let by = s.sort
     let desc = s.desc
@@ -926,7 +930,7 @@ priv fn order(mut s: State) needs { std.Unsafe, Os } {
             let c = if x.rank != y.rank { cmp(x.rank, y.rank) } else { winda.shell.compare(x.name, y.name) }
             if c != 0 { return if (c < 0) != down_first { Ordering.Less } else { Ordering.Greater } }
         }
-        if a.folder != b.folder { return if a.folder != desc { Ordering.Less } else { Ordering.Greater } }
+        if !bin && a.folder != b.folder { return if a.folder != desc { Ordering.Less } else { Ordering.Greater } }
         let c: i32 = if by == winda.shell.COL_SIZE { cmp(a.size, b.size) } else if by == winda.shell.COL_DATE { cmp(a.date, b.date) } else if by == winda.shell.COL_TYPE { winda.shell.compare(a.type_name, b.type_name) } else if known { 0 } else { winda.shell.compare(a.extra, b.extra) }
         // Items that are equal in the sorted column stay in name order, whichever way it goes.
         let d = if c != 0 { c } else { winda.shell.compare(a.name, b.name) }
@@ -1447,7 +1451,7 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
             x += s.cols[i].w
             if is_name { pad(c, if i == 0 { 0.0 } else { 6.0 }, if i == 0 { 0.0 } else { 6.0 }); winda.sys.release(c); continue }
             let id = s.cols[i].id
-            winda.ui.text(c, if id == winda.shell.COL_SIZE && s.items[n].folder { "" } else { winda.shell.shown(item, id) })
+            winda.ui.text(c, if id == winda.shell.COL_SIZE && s.items[n].folder && s.look_of != BIN { "" } else { winda.shell.shown(item, id) })
             // File Explorer draws digits half a pixel narrower than WinUI.
             let digits = id == winda.shell.COL_DATE || id == winda.shell.COL_SIZE || id == winda.shell.COL_DELETED || id == winda.shell.COL_PACKED
             winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_CHARACTER_SPACING, if digits { 0xFFFFFFE6 } else { 0 })
@@ -2142,8 +2146,12 @@ priv fn bar(s: State) -> (Vec<BarButton>, u64) needs { std.Unsafe, Os } {
     ]
     if mode(s) == HOME_PAGE { all.push(BarButton { name: "Filter", w: 90.0, act: FILTER, icon: "SearchFilter" }) }
     if zip_of(s) != "" { all.push(BarButton { name: "Extract", w: 175.0, act: EXTRACT, icon: "windows.compressedfile.extract" }) }
+    if s.look_of == BIN {
+        all.push(BarButton { name: "EmptyBin", w: 131.0, act: EMPTY_BIN, icon: "windows.recyclebin.empty" })
+        all.push(BarButton { name: "RestoreAll", w: 213.0, act: RESTORE_ALL, icon: "windows.recyclebin.restoreall" })
+    }
     let sel = selected(s)
-    if sel.len() == 1 && !s.items[sel[0]].folder && kind_fits(s.items[sel[0]].name, 4) {
+    if s.look_of != BIN && sel.len() == 1 && !s.items[sel[0]].folder && kind_fits(s.items[sel[0]].name, 4) {
         all.push(BarButton { name: "Wallpaper", w: 134.0, act: WALLPAPER, icon: "windows.setdesktopwallpaper" })
         all.push(BarButton { name: "TurnLeft", w: 130.0, act: TURN_LEFT, icon: "windows.rotate270" })
     }
@@ -2159,13 +2167,14 @@ priv fn bar(s: State) -> (Vec<BarButton>, u64) needs { std.Unsafe, Os } {
 /// Hides the buttons that do not fit. They are in the menu under "..." instead.
 priv fn fit_bar(s: State) needs { std.Unsafe, Os } {
     let b = bar(s)
-    for name in ["Cut", "Copy", "Paste", "Rename", "Share", "Delete", "Sort", "View", "Filter", "Extract", "Wallpaper", "TurnLeft"] {
+    for name in ["Cut", "Copy", "Paste", "Rename", "Share", "Delete", "Sort", "View", "Filter", "Extract", "EmptyBin", "RestoreAll", "Wallpaper", "TurnLeft"] {
         let on = false
         for i in 0..b.1 { on = on || b.0[i].name == name }
         winda.ui.show(el(s, name), on)
     }
     winda.ui.show(el(s, "Line2"), b.1 >= 6)
     winda.ui.show(el(s, "Line3"), b.1 >= 8)
+    winda.ui.show(el(s, "Line4"), s.look_of == BIN && b.1 >= 10 && selected(s).len() == 0)
 }
 
 /// Folders cannot be shared.
@@ -2180,7 +2189,11 @@ priv fn status(s: State) needs { std.Unsafe, Os } {
     let some = sel.len() > 0
     for b in ["Cut", "Copy", "Delete"] { winda.ui.enable(el(s, b), some) }
     winda.ui.enable(el(s, "Share"), can_share(s))
-    winda.ui.enable(el(s, "Rename"), sel.len() == 1)
+    // Nothing in the Recycle Bin can be copied or renamed.
+    let bin = s.look_of == BIN
+    if bin { winda.ui.enable(el(s, "Copy"), false) }
+    for b in ["EmptyBin", "RestoreAll"] { winda.ui.enable(el(s, b), s.items.len() > 0) }
+    winda.ui.enable(el(s, "Rename"), sel.len() == 1 && !bin)
     winda.ui.enable(el(s, "Paste"), can_paste(s))
     fit_bar(s)
     let n = s.items.len()
@@ -2705,8 +2718,13 @@ priv fn open_more(s: State) needs { std.Unsafe, Os } {
     let x = "<MenuFlyout Placement=\"BottomEdgeAlignedRight\">${DROP.replace("0,7,0,0", "0,4,0,0")}"
     let ids: Vec<u64> = []
     let b = bar(s)
+    let bin = s.look_of == BIN
     let some = selected(s).len() > 0
-    let one = selected(s).len() == 1
+    let one = selected(s).len() == 1 && !bin
+    if some && bin {
+        x.push("${mi(s, t(s, "Restore selected items", "Przywróć zaznaczone elementy"), "windows.recyclebin.restoreitems")}<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>")
+        ids.push(RESTORE)
+    }
     for i in b.1..b.0.len() {
         let p = b.0[i]
         let label = match p.act {
@@ -2721,6 +2739,8 @@ priv fn open_more(s: State) needs { std.Unsafe, Os } {
             FILTER => t(s, "Filter", "Filtr")
             EXTRACT => t(s, "Extract all", "Wyodrębnij wszystkie")
             WALLPAPER => t(s, "Set as background", "Ustaw jako tło")
+            EMPTY_BIN => t(s, "Empty Recycle Bin", "Opróżnij Kosz")
+            RESTORE_ALL => t(s, "Restore all items", "Przywróć wszystkie elementy")
             _ => t(s, "Rotate left", "Obróć w lewo")
         }
         if p.act == SORT || p.act == VIEW || p.act == FILTER {
@@ -3082,7 +3102,7 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
         6 => verb(s, "cut")
         7 => { verb(s, "copy"); status(s) }
         8 => { let _ = winda.shell.run([s.folder], "paste", s.hwnd) ?? (); s.dirty = 1 }
-        9 => rename_start(mut s)
+        9 => { if s.look_of != BIN { rename_start(mut s) } }
         10 => verb(s, "Windows.ModernShare")
         11 => { let _ = winda.shell.run(selected_items(s), "delete", s.hwnd, down(16)) ?? (); s.dirty = 1 }
         12 => open_sort(s)
@@ -3102,6 +3122,10 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
         157 => { s.net_closed = true; net_bar(s) }
         158 => launch("control.exe", "/name Microsoft.NetworkAndSharingCenter")
         147 => { verb(s, "rotate270"); s.dirty = 1 }
+        // The shell asks before it empties the bin.
+        164 => { let _ = winda.shell.run([s.folder], "empty", s.hwnd) ?? (); s.dirty = 1 }
+        165 => { let _ = winda.shell.run([e.item for e in s.items], "undelete", s.hwnd) ?? (); s.dirty = 1 }
+        166 => { verb(s, "undelete"); s.dirty = 1 }
         148 => windows_command(mut s, winda.shell.FAVORITE, true)
         149 => { let _ = winda.shell.zip(selected_items(s)) ?? (); s.dirty = 1 }
         150 => { let _ = winda.shell.run([s.folder], "pintohome", s.hwnd) ?? (); fill_nav(mut s); mark_nav(s) }

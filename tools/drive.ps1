@@ -1,7 +1,7 @@
 ﻿# Starts build\winda.exe on a copy of the sample folder and runs steps against it. Start it through hidden.ps1.
 # Steps, one per line:
 #   invoke:NAME  last:NAME (the rightmost menu entry of that name)  select:NAME  add:NAME  menu:NAME  set:NAME=TEXT  key:VK  wait:MS  drop:N (the filter arrow of column N)  ls  need:FILE (stops unless the test folder has it)  tree:TEXT  shot:FILE  folder:PATH (first line only)
-#   rclick:X,Y (a right click in the native file list)  dialog:FILE (a picture of the open dialog)  press:ID (a button of the dialog)  dkey:VK (a key for the list in the dialog)  bars (how far each list scrolls)
+#   rclick:X,Y (a right click in the native file list)  dialog:FILE (a picture of the open dialog)  press:ID (a button of the dialog)  dkey:VK (a key for the list in the dialog)  bars (how far each list scrolls)  now:TEXT (what is selected)  wizard:FILE (a picture of the extraction wizard)  hit:NAME (a classic button)
 param([Parameter(Mandatory)][string[]]$Steps, [string]$Exe = "$PSScriptRoot\..\build\winda.exe", [switch]$Native)
 $ErrorActionPreference = 'Stop'
 $work = [IO.Path]::GetFullPath("$PSScriptRoot\..\build\work-$PID")
@@ -109,6 +109,8 @@ try {
         wins { [D]::Tops($p.Id) | % { "win $_ $([D]::Cls($_))" } }
         tree { Find-All | ? { $_.Current.Name -like "*$arg*" } | % { $c = $_.Current; "  $($c.ControlType.ProgrammaticName) '$($c.Name)' #$($c.AutomationId) $($c.BoundingRectangle)" } }
         dialog { $r = Get-Pic ([D]::Named('#32770')); "dialog at $($r[1].L),$($r[1].T) to $($r[1].Ri),$($r[1].B)"; $r[0].Save($arg) }
+        wizard { $r = Get-Pic ([D]::Named('NativeHWNDHost')); $r[0].Save($arg) }
+        hit { $w = [IntPtr](Find-One $arg).Current.NativeWindowHandle; if ($w -eq [IntPtr]::Zero) { throw 'no window' }; [void][D]::PostMessage($w, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) }
         dkey { $l = [D]::GetDlgItem([D]::Named('#32770'), 1001); [void][D]::PostMessage($l, 0x100, [IntPtr][int]$arg, [IntPtr]1); Start-Sleep -Milliseconds 60; [void][D]::PostMessage($l, 0x101, [IntPtr][int]$arg, [IntPtr]1) }
         press { $n, $c = $arg -split ','; [void][D]::PostMessage([D]::Named('#32770'), 0x111, [IntPtr][int]$n, [D]::GetDlgItem([D]::Named('#32770'), [int]$n)) }
         shot { $b = New-Object Drawing.Bitmap 1200, 760; $g = [Drawing.Graphics]::FromImage($b); $l = [D]::Tops($p.Id); $l.Reverse(); foreach ($w in $l) { $r = Get-Pic $w; $g.DrawImage($r[0], $r[1].L, $r[1].T) }; $g.Dispose(); $b.Save($arg) }
