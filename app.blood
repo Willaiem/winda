@@ -831,7 +831,7 @@ priv fn saved_look(mut s: State, to: str) needs { std.Unsafe, Os } {
     if v.sort != 0 { l.sort = v.sort; l.desc = v.desc }
     l.group = v.group
     l.group_desc = v.group_desc
-    if v.cols.len() > 0 && v.cols[0].0 == winda.shell.COL_NAME { l.cols = [Col { id: c.0, w: c.1.to_f64() } for c in v.cols]; while l.cols.len() > winda.shell.MOST_COLS { let _ = l.cols.pop() ?? break } }
+    if v.cols.any({ c => c.0 == winda.shell.COL_NAME }) { l.cols = [Col { id: c.0, w: c.1.to_f64() } for c in v.cols] }
     for c in l.cols { learn(mut s, c.id) }
     learn(mut s, l.sort)
     s.looks.insert(to.clone(), l)
@@ -1137,7 +1137,7 @@ priv fn fill_head(mut s: State, container: u64, g: u64) needs { std.Unsafe, Os }
     let r = winda.ui.get(container, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
     let first = item_at(s, 0) == HEAD + g
     for i in 0..5 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
-    for i in 6..13 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
+    for i in 6..more_cells(r, 0) { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
     let h = winda.ui.child(r, 5)
     winda.ui.show(h, true)
     // The first title is 1 pixel higher than the middle of its row, and the others 1 pixel lower.
@@ -1427,17 +1427,25 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
         let h = winda.ui.child(r, 5)
         winda.ui.show(h, false)
         winda.sys.release(h)
-        for i in 6..13 { let c = winda.ui.child(r, i); winda.ui.show(c, i - 2 < s.cols.len()); winda.sys.release(c) }
+        // The group header stands between the fourth cell and the others.
+        for i in 6..more_cells(r, s.cols.len() + 2) { let c = winda.ui.child(r, i); winda.ui.show(c, i - 2 < s.cols.len()); winda.sys.release(c) }
         let tall = if s.compact { 21.0 } else { 32.0 }
         height(container, tall)
         height(r, tall)
         // The row ends where the columns end, so the highlight does too.
         winda.ui.set(container, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HORIZONTAL_ALIGNMENT, 0)
-        // The first column starts 14 pixels into the header, and the icon takes 24.
-        winda.ui.width(name, s.cols[0].w - 38.0)
-        for i in 1..s.cols.len() {
-            // The group header stands between the fourth cell and the others.
-            let c = winda.ui.child(r, if i < 4 { i + 1 } else { i + 2 })
+        margins(img, 4.0, 0.0, 0.0)
+        // The first column starts 14 pixels into the header, and the icon takes 24 there, whatever the column shows.
+        let x: f64 = -14.0
+        let cell: u64 = 2
+        for i in 0..s.cols.len() {
+            let is_name = s.cols[i].id == winda.shell.COL_NAME
+            let c = winda.ui.child(r, if is_name { 1 } else if cell < 5 { cell } else { cell + 1 })
+            if !is_name { cell += 1 }
+            margins(c, if i == 0 { 24.0 } else { x }, 0.0, 0.0)
+            winda.ui.width(c, if i == 0 { std.num.max(s.cols[0].w - 38.0, 0.0) } else { s.cols[i].w })
+            x += s.cols[i].w
+            if is_name { pad(c, if i == 0 { 0.0 } else { 6.0 }, if i == 0 { 0.0 } else { 6.0 }); winda.sys.release(c); continue }
             let id = s.cols[i].id
             winda.ui.text(c, if id == winda.shell.COL_SIZE && s.items[n].folder { "" } else { winda.shell.shown(item, id) })
             // File Explorer draws digits half a pixel narrower than WinUI.
@@ -1445,8 +1453,7 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
             winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_CHARACTER_SPACING, if digits { 0xFFFFFFE6 } else { 0 })
             let right = id == winda.shell.COL_SIZE || id == winda.shell.COL_PACKED || (id >= winda.shell.ANY_COL && (s.col_facts.get_cloned(id) ?? ("", false, 160.0)).1)
             winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_TEXT_ALIGNMENT, if right { 2 } else { 1 })
-            pad(c, if right { 0.0 } else { 6.0 }, if right { 8.0 } else { 6.0 })
-            winda.ui.width(c, s.cols[i].w)
+            pad(c, if right || i == 0 { 0.0 } else { 6.0 }, if right { 8.0 } else { 6.0 })
             winda.sys.release(c)
         }
         winda.ui.width(r, total(s) - 18.0)
@@ -1725,6 +1732,22 @@ priv fn total(s: State) -> f64 {
     w
 }
 
+/// How many children a row of the Details view has, after it got at least `need`.
+priv fn more_cells(row: u64, need: u64) -> u64 needs { std.Unsafe, Os } {
+    let kids = winda.ui.get(row, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    while winda.ui.count(kids) < need {
+        let c = winda.ui.load(winda.view.CELL) ?? 0
+        let e = winda.sys.cast(c, winda.api.UI_ELEMENT) ?? 0
+        winda.ui.append(kids, e)
+        winda.sys.release(e)
+        winda.sys.release(c)
+        if e == 0 { break }
+    }
+    let n = winda.ui.count(kids)
+    winda.sys.release(kids)
+    n
+}
+
 priv fn pad(obj: u64, left: f64, right: f64) needs { std.Unsafe, Os } {
     let c = winda.sys.Api.calloc(4, 8)
     std.ffi.MutPtr.from_raw<f64>(c).write(left)
@@ -1846,10 +1869,11 @@ priv fn header(s: State) needs { std.Unsafe, Os } {
         let c = s.cols[i]
         let arrow = if c.id != s.sort { "" } else if s.desc { "&#xE70D;" } else { "&#xE70E;" }
         let left: u64 = if i == 0 { 17 } else { 6 }
+        let shift = if i == 0 { "11" } else { "-1" }
         // The dark theme has a larger, brighter arrow.
         let mark = if s.dark && arrow != "" {
-            "<Path Data=\"${if s.desc { "M0.5,0.5 L4.5,4.5 L8.5,0.5" } else { "M0.5,4.5 L4.5,0.5 L8.5,4.5" }}\" Stroke=\"#B4B4B4\" StrokeThickness=\"1\" Width=\"9\" Height=\"5\" Margin=\"11,0,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Center\" IsHitTestVisible=\"False\"/>"
-        } else { "<FontIcon Glyph=\"$arrow\" FontSize=\"8\" Margin=\"11,-1,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Center\" IsHitTestVisible=\"False\" Foreground=\"#6D6D6D\"/>" }
+            "<Path Data=\"${if s.desc { "M0.5,0.5 L4.5,4.5 L8.5,0.5" } else { "M0.5,4.5 L4.5,0.5 L8.5,4.5" }}\" Stroke=\"#B4B4B4\" StrokeThickness=\"1\" Width=\"9\" Height=\"5\" Margin=\"$shift,0,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Center\" IsHitTestVisible=\"False\"/>"
+        } else { "<FontIcon Glyph=\"$arrow\" FontSize=\"8\" Margin=\"$shift,-1,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Center\" IsHitTestVisible=\"False\" Foreground=\"#6D6D6D\"/>" }
         let g = winda.ui.load(winda.view.title(title(s, c.id), c.w, left, mark, s.pl, s.dark)) ?? 0
         let inner = winda.ui.get(g, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT)
         on_click(s, g, EV_SORT, c.id.to_u64())
@@ -2009,7 +2033,7 @@ priv fn follow(mut s: State) needs { std.Unsafe, Os } {
 
 priv fn widths(s: State) needs { std.Unsafe, Os } {
     // An empty list scrolls sideways too when the columns do not fit.
-    let foot = winda.ui.load("<Border Height=\"0\" HorizontalAlignment=\"Left\" Width=\"${total(s) - 5.0}\"/>") ?? 0
+    let foot = winda.ui.load("<Border Height=\"0\" HorizontalAlignment=\"Left\" Width=\"${total(s) - 4.0}\"/>") ?? 0
     winda.ui.set(s.list, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_PUT_FOOTER, foot)
     winda.sys.release(foot)
     let h = el(s, "Header")
@@ -3147,7 +3171,7 @@ priv fn fit_col(mut s: State, i: u64) needs { std.Unsafe, Os } {
     if i >= s.cols.len() { return }
     let id = s.cols[i].id
     let texts: Vec<str> = []
-    for n in 0..s.items.len() { texts.push(if i == 0 { shown_name(s, n) } else if id == winda.shell.COL_SIZE && s.items[n].folder { "" } else { winda.shell.shown(s.items[n].item, id) }) }
+    for n in 0..s.items.len() { texts.push(if id == winda.shell.COL_NAME { shown_name(s, n) } else if id == winda.shell.COL_SIZE && s.items[n].folder { "" } else { winda.shell.shown(s.items[n].item, id) }) }
     let own = widest(texts) + (if i == 0 { 46.0 } else { 14.0 })
     s.cols[i].w = std.num.max(std.num.max(own, text_width(title(s, id)) + 28.0), 80.0)
 }
@@ -3162,16 +3186,13 @@ pub fn col_choices(s: State) -> Vec<winda.shell.ColChoice> needs { std.Unsafe, O
     out
 }
 
-/// Takes over the columns picked in the dialog. The name stays first, and a row has cells for a limited number.
+/// Takes over the columns picked in the dialog.
 pub fn cols_picked(mut s: State, picked: Vec<(u32, u32)>) needs { std.Unsafe, Os } {
     if picked.len() == 0 { return }
     let cols: Vec<Col> = []
-    for first in [true, false] {
-        for p in picked {
-            if (p.0 == winda.shell.COL_NAME) != first || cols.len() >= winda.shell.MOST_COLS { continue }
-            learn(mut s, p.0)
-            cols.push(Col { id: p.0, w: if p.1 == 0 { start_width(s, p.0) } else { p.1.to_f64() } })
-        }
+    for p in picked {
+        learn(mut s, p.0)
+        cols.push(Col { id: p.0, w: if p.1 == 0 { start_width(s, p.0) } else { p.1.to_f64() } })
     }
     s.cols = cols
     cols_changed(mut s)
@@ -3186,7 +3207,7 @@ priv fn start_width(s: State, id: u32) -> f64 {
 /// Shows a column at the end, or takes it away.
 priv fn show_col(mut s: State, id: u32) needs { std.Unsafe, Os } {
     if s.cols.any({ c => c.id == id }) { s.cols = [Col { id: c.id, w: c.w } for c in s.cols if c.id != id] } else {
-        if s.cols.len() < winda.shell.MOST_COLS { s.cols.push(Col { id, w: start_width(s, id) }) }
+        s.cols.push(Col { id, w: start_width(s, id) })
     }
 }
 
@@ -3494,7 +3515,9 @@ priv fn rename_fit(mut s: State) needs { std.Unsafe, Os } {
     } else {
         winda.ui.width(s.rename_box, wide)
         winda.ui.set_f(s.rename_box, fe, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, 19.0)
-        margins(s.rename_box, p.0 - 4.0, p.1 - 1.0, 0.0)
+        // A name that isn't in the first column starts 6 pixels into its cell.
+        let inset = if mode(s) == DETAILS && s.cols[0].id != winda.shell.COL_NAME { 6.0 } else { 0.0 }
+        margins(s.rename_box, p.0 - 4.0 + inset, p.1 - 1.0, 0.0)
     }
     s.rename_text = text
     winda.sys.release(label)

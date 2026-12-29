@@ -72,8 +72,6 @@ priv fn key(pid: u32) -> u64 needs { std.Unsafe, winda.sys.Api } {
 
 /// Columns without a number of their own start here.
 pub const ANY_COL: u32 = 0x10000
-/// How many columns a row has cells for.
-pub const MOST_COLS: u64 = 11
 
 /// The columns that have a number of their own.
 const KNOWN_COLS: [u32; 17] = [COL_NAME, COL_SIZE, COL_TYPE, COL_DATE, COL_ACCESSED, COL_CREATED, COL_TITLE, COL_AUTHORS, COL_TAGS, COL_DIMENSIONS, COL_ABOUT, COL_VERSION, COL_FROM, COL_DELETED, COL_LOCKED, COL_RATIO, COL_PACKED]
@@ -467,23 +465,16 @@ pub fn save_view(folder: u64, v: SavedView) needs { std.Unsafe, winda.sys.Api, w
         winda.sys.Api.free(b)
     }
     let c = bag_bytes(bag, "ColInfo")
-    if winda.sys.r32(c + 16) == 0xFDDFDFFD && winda.sys.r32(c + 36) == 24 && winda.sys.r32(c + 32) > MOST_COLS.to_u32() {
-        // File Explorer shows more columns here than fit, so only the widths change.
-        for i in 0..std.num.min(winda.sys.r32(c + 32).to_u64(), 80) {
-            let id = col_at(c + 40 + i * 24)
-            for x in v.cols { if x.0 == id { winda.sys.w32(c + 60 + i * 24, x.1) } }
-        }
-    } else {
-        winda.sys.w32(c + 16, 0xFDDFDFFD)
-        winda.sys.w32(c + 20, 16)
-        winda.sys.w32(c + 32, v.cols.len().to_u32())
-        winda.sys.w32(c + 36, 24)
-        for i in 0..v.cols.len() {
-            let k = key(v.cols[i].0)
-            let _ = winda.sys.Api.copy(c + 40 + i * 24, k, 20)
-            winda.sys.Api.free(k)
-            winda.sys.w32(c + 60 + i * 24, v.cols[i].1)
-        }
+    let n = std.num.min(v.cols.len(), 80)
+    winda.sys.w32(c + 16, 0xFDDFDFFD)
+    winda.sys.w32(c + 20, 16)
+    winda.sys.w32(c + 32, n.to_u32())
+    winda.sys.w32(c + 36, 24)
+    for i in 0..n {
+        let k = key(v.cols[i].0)
+        let _ = winda.sys.Api.copy(c + 40 + i * 24, k, 20)
+        winda.sys.Api.free(k)
+        winda.sys.w32(c + 60 + i * 24, v.cols[i].1)
     }
     let cs = winda.sys.Api.mem_stream(c + 16, 24 + 24 * std.num.min(winda.sys.r32(c + 32), 80))
     put_value(bag, "ColInfo", 13, cs)
