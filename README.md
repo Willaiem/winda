@@ -17,6 +17,7 @@ The goal is a window that looks and behaves exactly like File Explorer. It isn't
 
 - WinUI smooths text differently from File Explorer's file list.
 - In folders with more than 600 items, all icon rows have the same height.
+- While renaming a name of several lines in an icon view, each line is 1 pixel taller.
 - Display scaling above 100% is untested.
 - The classic right-click menu is a few pixels wider, and each dividing line takes 2 more pixels.
 
