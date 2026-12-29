@@ -244,6 +244,10 @@ pub struct State {
     rename_box: u64 = 0
     rename_rich: bool = false
     select_new: Vec<str> = []
+    /// Items made here since the folder was last sorted. They stay at its end, as in File Explorer.
+    late: Vec<str> = []
+    /// Ticks until a new item is renamed. Its row has to be filled first.
+    rename_in: u64 = 0
     query: str = ""
     group: u32 = 0
     group_desc: bool = false
@@ -779,6 +783,7 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     }
     winda.sys.release(s.folder)
     s.folder = folder
+    s.late = []
     s.query = ""
     s.focus = true
     s.last_on = 0
@@ -881,6 +886,16 @@ priv fn take_items(mut s: State, move items: Vec<winda.shell.Entry>) needs { std
 }
 
 priv fn order(mut s: State) needs { std.Unsafe, Os } {
+    in_order(mut s)
+    if s.group != 0 { return }
+    for name in s.late.clone() {
+        let at = s.items.len()
+        for i in 0..s.items.len() { if s.items[i].name == name { at = i } }
+        if at < s.items.len() { if s.items.try_remove(at) is .Some(e) { s.items.push(e) } }
+    }
+}
+
+priv fn in_order(mut s: State) needs { std.Unsafe, Os } {
     sift(mut s)
     // The home page and the network keep the shell's order.
     if s.tabs[s.cur].place.starts_with(HOME) {
@@ -2187,13 +2202,13 @@ priv fn can_share(s: State) -> bool needs { std.Unsafe, Os } {
 priv fn status(s: State) needs { std.Unsafe, Os } {
     let sel = selected(s)
     let some = sel.len() > 0
-    for b in ["Cut", "Copy", "Delete"] { winda.ui.enable(el(s, b), some) }
+    // What can be done with an item is up to its folder: SFGAO_CANMOVE, SFGAO_CANCOPY, SFGAO_CANDELETE and SFGAO_CANRENAME.
+    let can: u32 = 0x33
+    for i in 0..std.num.min(sel.len(), 100) { can = can & winda.shell.attributes(s.items[sel[i]].item, 0x33) }
+    for b in [("Cut", 2u32), ("Copy", 1), ("Delete", 32)] { winda.ui.enable(el(s, b.0), some && can & b.1 != 0) }
     winda.ui.enable(el(s, "Share"), can_share(s))
-    // Nothing in the Recycle Bin can be copied or renamed.
-    let bin = s.look_of == BIN
-    if bin { winda.ui.enable(el(s, "Copy"), false) }
     for b in ["EmptyBin", "RestoreAll"] { winda.ui.enable(el(s, b), s.items.len() > 0) }
-    winda.ui.enable(el(s, "Rename"), sel.len() == 1 && !bin)
+    winda.ui.enable(el(s, "Rename"), sel.len() == 1 && can & 16 != 0)
     winda.ui.enable(el(s, "Paste"), can_paste(s))
     fit_bar(s)
     let n = s.items.len()
@@ -3097,7 +3112,7 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
             winda.sys.release(up)
             go(mut s, p)
         }
-        4 => reload(mut s)
+        4 => { s.late = []; reload(mut s) }
         5 => open_new(mut s)
         6 => verb(s, "cut")
         7 => { verb(s, "copy"); status(s) }
@@ -3156,7 +3171,7 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
     }
 }
 
-priv fn resort(mut s: State) needs { std.Unsafe, Os } { save_look(s); order(mut s); header(s); fill_list(mut s, false) }
+priv fn resort(mut s: State) needs { std.Unsafe, Os } { s.late = []; save_look(s); order(mut s); header(s); fill_list(mut s, false) }
 
 priv fn verb(s: State, name: str) needs { std.Unsafe, Os } { let _ = winda.shell.run(selected_items(s), name, s.hwnd) ?? () }
 
@@ -3364,9 +3379,14 @@ priv fn create_from_menu(mut s: State, i: u64) needs { std.Unsafe, Os } {
 
 /// Starts renaming the item that is in the folder but not in `before`.
 priv fn rename_new(mut s: State, before: Vec<str>) needs { std.Unsafe, Os } {
+    let .Some(now) = (try winda.shell.list(s.folder)).ok() else { return }
+    for e in now {
+        if !before.contains(e.name) { s.late.push(e.name.clone()) }
+        winda.sys.release(e.item)
+    }
     reload(mut s)
     for i in 0..s.items.len() {
-        if !before.contains(s.items[i].name) { select(mut s, [i]); winda.ui.call(s.root, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT); rename_start(mut s); return }
+        if !before.contains(s.items[i].name) { select(mut s, [i]); status(s); s.redraw = true; s.rename_in = 4; return }
     }
 }
 
@@ -3600,6 +3620,7 @@ priv fn rename_done(mut s: State, commit: bool) needs { std.Unsafe, Os } {
     show_name(s, i, 1.0)
     let _ = focus_list(s)
     if !commit || i >= s.items.len() || name == "" || name == winda.shell.edit_name(s.items[i].item) { return }
+    for k in 0..s.late.len() { if s.late[k] == s.items[i].name { s.late[k] = name.clone() } }
     let _ = winda.shell.rename(s.items[i].item, name, s.hwnd) ?? ()
     s.select_new = [name]
     reload(mut s)
@@ -3798,6 +3819,7 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.save_in > 0 { s.save_in -= 1; if s.save_in == 0 { save_look(s) } }
     follow(mut s)
     list_thumb(mut s)
+    if s.rename_in > 0 { s.rename_in -= 1; if s.rename_in == 0 { rename_start(mut s) } }
     if s.await_tiles > 0 {
         s.await_tiles -= 1
         let panel = winda.ui.get(s.tiles, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)

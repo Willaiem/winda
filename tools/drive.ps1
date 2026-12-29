@@ -1,7 +1,7 @@
 ﻿# Starts build\winda.exe on a copy of the sample folder and runs steps against it. Start it through hidden.ps1.
 # Steps, one per line:
 #   invoke:NAME  last:NAME (the rightmost menu entry of that name)  select:NAME  add:NAME  menu:NAME  set:NAME=TEXT  key:VK  wait:MS  drop:N (the filter arrow of column N)  ls  need:FILE (stops unless the test folder has it)  tree:TEXT  shot:FILE  folder:PATH (first line only)
-#   rclick:X,Y (a right click in the native file list)  dialog:FILE (a picture of the open dialog)  press:ID (a button of the dialog)  dkey:VK (a key for the list in the dialog)  bars (how far each list scrolls)  now:TEXT (what is selected)  wizard:FILE (a picture of the extraction wizard)  hit:NAME (a classic button)
+#   rclick:X,Y (a right click in the native file list)  dialog:FILE (a picture of the open dialog)  press:ID (a button of the dialog)  dkey:VK (a key for the list in the dialog)  bars (how far each list scrolls)  now:TEXT (what is selected)  wizard:FILE (a picture of the extraction wizard)  hit:NAME (a classic button)  ekey:TEXT (ends a native rename with that name)
 param([Parameter(Mandatory)][string[]]$Steps, [string]$Exe = "$PSScriptRoot\..\build\winda.exe", [switch]$Native)
 $ErrorActionPreference = 'Stop'
 $work = [IO.Path]::GetFullPath("$PSScriptRoot\..\build\work-$PID")
@@ -94,6 +94,7 @@ try {
         dropclick { $x, $y = $arg -split ','; $c = [IntPtr]([D]::Drops([D]::Named('DropDown')) | ? { $_ -match '^(\d+) SysListView32 visible=True' } | % { [long]$Matches[1] } | Select-Object -First 1); $l = [IntPtr](([int]$y -shl 16) -bor [int]$x); [void][D]::PostMessage($c, 0x201, [IntPtr]1, $l); [void][D]::PostMessage($c, 0x202, [IntPtr]::Zero, $l) }
         focus { (Find-One $arg).SetFocus() }
         key { $c = if ($Native) { [D]::Child([D]::Child($h, 'SHELLDLL_DefView'), 'DirectUIHWND') } else { [D]::Child($h, 'Microsoft.UI.Content.DesktopChildSiteBridge') }; $i = if ($Native) { [IntPtr]::Zero } else { [D]::Child($h, 'InputSiteWindowClass') }; if ($i -ne [IntPtr]::Zero) { $c = $i }; [void][D]::PostMessage($c, 0x100, [IntPtr][int]$arg, [IntPtr]1); [void][D]::PostMessage($c, 0x101, [IntPtr][int]$arg, [IntPtr]0xC0000001L) }
+        ekey { $c = [D]::Child([D]::Child($h, 'SHELLDLL_DefView'), 'Edit'); if ($c -eq [IntPtr]::Zero) { throw 'no edit box' }; [void][D]::SendMessage($c, 0xC, [IntPtr]::Zero, [Runtime.InteropServices.Marshal]::StringToHGlobalUni($arg)); [void][D]::PostMessage($c, 0x100, [IntPtr]13, [IntPtr]1) }
         wait { Start-Sleep -Milliseconds ([int]$arg) }
         ls { "ls: " + ((Get-ChildItem -Recurse $work | % { $_.FullName.Substring($work.Length + 1) }) -join ', ') }
         size { $x, $y = $arg -split ","; [void][D]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, [int]$x, [int]$y, 0x16) }
