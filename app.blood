@@ -210,12 +210,13 @@ pub struct State {
     nav: Vec<NavRow> = []
     nav_pick: str = ""
     list_w: f64 = 200.0
-    /// The List view with groups: how wide the columns and the whole of each group are.
-    group_cols: Vec<f64> = []
+    /// The List view: how wide the names are, how far each item stands from its cell, how wide it is, and how wide each group is.
+    name_w: Vec<f64> = []
+    list_off: Vec<f64> = []
+    list_own: Vec<f64> = []
     group_wide: Vec<f64> = []
-    /// How many rows and columns the groups of a List view have.
-    group_deep: u64 = 1
-    group_across: Vec<u64> = []
+    /// The scroll viewer of the icon views.
+    tiles_view: u64 = 0
     new_menu: u64 = 0
     new_pop: u64 = 0
     new_ids: Vec<u64> = []
@@ -546,7 +547,7 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         23 => rename_key(mut s, args)
         24 => rename_done(mut s, true)
         25 => { let p = s.subfolders[arg].clone(); go(mut s, p) }
-        26 => { sift_shut(mut s); fit_crumbs(s); fit_bar(s); if mode(s) == CONTENT || mode(s) < SMALL { refit(mut s) } else if mode(s) == LIST && s.groups.len() > 0 { if list_groups(mut s) { fill_list(mut s, false) } } }
+        26 => { sift_shut(mut s); fit_crumbs(s); fit_bar(s); if mode(s) == CONTENT || mode(s) < SMALL { refit(mut s) } else if mode(s) == LIST { if list_groups(mut s) { if s.groups.len() > 0 { fill_list(mut s, false) } else { refill(mut s) } } } }
         27 => nav_arrows(mut s, arg == 1)
         29 => box_start(mut s, args)
         30 => box_move(mut s, args)
@@ -947,6 +948,7 @@ priv fn fill_list(mut s: State, from_top: bool) needs { std.Unsafe, Os } {
     winda.ui.set(view_el(s), winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, 0xFFFFFFFF)
     if mode(s) <= MEDIUM && s.rough != uneven(s) { layout(mut s) }
     group_rows(mut s)
+    if mode(s) == LIST { s.name_w = widths_of([shown_name(s, n) for n in 0..s.items.len()], 12); let _ = list_groups(mut s) }
     if s.group_els.len() > 0 {
         winda.ui.set(s.tiles, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_PUT_ITEMS_SOURCE, 0)
         for g in s.group_els { winda.sys.release(g) }
@@ -1159,53 +1161,70 @@ priv fn group_place(m: u64, first: bool) -> str {
     if first { if m == MEDIUM { "-6,0,0,0" } else { "-4,0,0,0" } } else if m == MEDIUM { "-6,-1,0,0" } else { "-4,-1,0,0" }
 }
 
-/// Works out the columns of a List view with groups. Each group has its own width, but the grid has one for all.
-/// A name may be wider than its cell, so only groups of several columns decide the cell. Says if anything changed.
+/// Works out the columns of a List view. Each is as wide as its longest name, but the grid has one width for all cells,
+/// so every item is moved from its cell to its column. Says if anything changed.
 priv fn list_groups(mut s: State) -> bool needs { std.Unsafe, Os } {
-    let high = winda.ui.get_f(el(s, "Files"), winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
-    let deep = std.num.max(((high - 34.0) / 21.0).to_u64(), 1)
-    let was = [w for w in s.group_wide]
-    s.group_cols = []
-    s.group_wide = []
-    s.group_across = []
-    s.group_deep = deep
-    let at: u64 = 0
-    let one: f64 = 0.0
-    let many: f64 = 0.0
-    for g in 0..s.groups.len() {
-        let names: Vec<str> = []
-        while at < s.rows.len() && group_of(s, s.items[s.rows[at]], winda.shell.local(0)).name == s.groups[g] { names.push(shown_name(s, s.rows[at])); at += 1 }
-        let cols = std.num.max((names.len() + deep - 1) / deep, 1)
-        let w = widest(names) + 57.0
-        if cols > 1 { many = std.num.max(many, w + 2.0 - 2.0 / cols.to_f64()) } else { one = if one == 0.0 { w } else { std.num.min(one, w) } }
-        s.group_cols.push(w)
-        s.group_across.push(cols)
-        s.group_wide.push(std.num.max(widest_at([s.groups[g].clone()], 15) + 27.0, cols.to_f64() * (w + 2.0) - 2.0))
+    let fe = winda.api.FRAMEWORK_ELEMENT
+    let high = winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
+    let room = winda.ui.get_f(el(s, "Files"), fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 14.0
+    let was_off = std.mem.take(mut s.list_off)
+    let was_own = std.mem.take(mut s.list_own)
+    let was_w = s.list_w
+    // The items of each group, in the order they are shown.
+    let parts: Vec<Vec<u64>> = []
+    if s.groups.len() == 0 { parts.push([i for i in 0..s.items.len()]) } else {
+        let at: u64 = 0
+        let now = winda.shell.local(0)
+        for g in s.groups {
+            let part: Vec<u64> = []
+            while at < s.rows.len() && group_of(s, s.items[s.rows[at]], now).name == g { part.push(s.rows[at]); at += 1 }
+            parts.push(part)
+        }
     }
-    s.list_w = if many > 0.0 { many } else { one }
-    if was.len() != s.group_wide.len() { return true }
-    for i in 0..was.len() { if was[i] != s.group_wide[i] { return true } }
-    false
+    let heads: Vec<f64> = [widest_at([g.clone()], 15) + 27.0 for g in s.groups]
+    // Without room for all columns there is a scroll bar, which takes a part of the height.
+    for bar in [0.0f64, 17.0] {
+        let left = high - bar - (if s.groups.len() > 0 { 34.0 } else { 5.0 })
+        let deep = if left < 42.0 { 1 } else { (left / 21.0).to_u64() }
+        s.list_off = Vec.filled(s.items.len(), 0.0)
+        s.list_own = Vec.filled(s.items.len(), 80.0)
+        s.group_wide = []
+        s.list_w = 0.0
+        let sum: f64 = 0.0
+        for g in 0..parts.len() {
+            let x: f64 = 0.0
+            let at: u64 = 0
+            let n = parts[g].len()
+            while at < n {
+                let end = std.num.min(at + deep, n)
+                let long: f64 = 0.0
+                for i in at..end { long = std.num.max(long, s.name_w[parts[g][i]]) }
+                for i in at..end { s.list_off[parts[g][i]] = x; s.list_own[parts[g][i]] = long + 66.0 }
+                // The next group starts closer than the next column.
+                x += long + (if end == n && s.groups.len() > 0 { 57.0 } else { 66.0 })
+                at = end
+            }
+            let wide = if s.groups.len() > 0 { std.num.max(heads[g], x) } else { x }
+            s.group_wide.push(wide)
+            sum += wide
+            let across = std.num.max((n + deep - 1) / deep, 1)
+            let cell = (wide / across.to_f64()).to_u64().to_f64()
+            if n > 0 { s.list_w = if s.list_w == 0.0 { cell } else { std.num.min(s.list_w, cell) } }
+        }
+        for part in parts { for i in 0..part.len() { s.list_off[part[i]] = s.list_off[part[i]] - (i / deep).to_f64() * s.list_w } }
+        // 2 is Hidden and 3 is Visible. An automatic bar would change the rows, and the rows would change the bar.
+        list_bar(mut s, if sum <= room { 2 } else { 3 })
+        if sum <= room { break }
+    }
+    was_w != s.list_w || was_off != s.list_off || was_own != s.list_own
 }
 
-/// The columns of a group are 2 pixels apart, with nothing after the last one. The grid spreads that over all of them.
-priv fn column_gap(s: State, n: u64) -> f64 {
-    let g = group_at(s, n)
-    let first: u64 = 0
-    for i in 0..g { first += s.group_counts[i] }
-    let at: u64 = first
-    while at < s.rows.len() && s.rows[at] != n { at += 1 }
-    ((at - first) / s.group_deep).to_f64() * 2.0 / s.group_across[g].to_f64()
-}
-
-/// The group of a tile, counted from 0.
-priv fn group_at(s: State, n: u64) -> u64 {
-    let sum: u64 = 0
-    for g in 0..s.group_counts.len() {
-        sum += s.group_counts[g]
-        if sum > 0 && s.rows[sum - 1] >= n { return g }
-    }
-    0
+/// Says how the icon views scroll sideways. Only the list does, so 0 turns it off.
+priv fn list_bar(mut s: State, how: u64) needs { std.Unsafe, Os } {
+    if s.tiles_view == 0 { s.tiles_view = winda.ui.inner(s.tiles) }
+    if s.tiles_view == 0 { return }
+    winda.ui.set(s.tiles_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_PUT_HORIZONTAL_SCROLL_BAR_VISIBILITY, how)
+    winda.ui.set(s.tiles_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_PUT_HORIZONTAL_SCROLL_MODE, if how == 0 { 0 } else { 1 })
 }
 
 /// Shows the groups in an icon view. The data context of a header is its number.
@@ -1217,7 +1236,6 @@ priv fn group_tiles(mut s: State) needs { std.Unsafe, Os } {
     let groups = winda.ui.items(holder)
     let row: u64 = 0
     s.group_counts = []
-    if mode(s) == LIST { let _ = list_groups(mut s) }
     for name in s.groups {
         let before = row
         let shut = s.closed.contains(name)
@@ -1405,10 +1423,10 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
         let m = mode(s)
         let wide = tile_width(s, m)
         // Icons stay at the left of their column. The part without a highlight may reach under the next one.
-        let own = if m == MEDIUM { px + 29.0 } else if m < MEDIUM { px + 16.0 } else if m == LIST && s.group != 0 { s.group_cols[group_at(s, n)] } else { wide }
+        let own = if m == MEDIUM { px + 29.0 } else if m < MEDIUM { px + 16.0 } else if m == LIST { s.list_own[n] } else { wide }
         winda.ui.width(r, own)
         if m <= MEDIUM || m == LIST {
-            let off = if m == LIST && s.group != 0 { column_gap(s, n) } else { 0.0 }
+            let off = if m == LIST { s.list_off[n] } else { 0.0 }
             margins(container, off, 0.0, wide - own - off)
         }
         // Even rows have room for two lines.
@@ -1564,33 +1582,33 @@ priv fn cut_names(mut s: State) needs { std.Unsafe, Os } {
     let _ = winda.sys.Api.dc_free(0, dc)
 }
 
-/// The width of the longest name as GDI draws it.
-priv fn longest_name(s: State) -> f64 needs { std.Unsafe, Os } { widest([shown_name(s, n) for n in 0..s.items.len()]) }
-
 priv fn text_width(text: str) -> f64 needs { std.Unsafe, Os } { widest([text.clone()]) }
 
 priv fn widest(names: Vec<str>) -> f64 needs { std.Unsafe, Os } { widest_at(names, 12) }
 
 /// The width of the longest text in Segoe UI of one size.
-priv fn widest_at(names: Vec<str>, px: i32) -> f64 needs { std.Unsafe, Os } {
+priv fn widest_at(names: Vec<str>, px: i32) -> f64 needs { std.Unsafe, Os } { widths_of(names, px).fold(0.0f64, { x, y => std.num.max(x, y) }) }
+
+/// How wide GDI draws each text.
+priv fn widths_of(names: Vec<str>, px: i32) -> Vec<f64> needs { std.Unsafe, Os } {
     let dc = winda.sys.Api.dc_get(0)
     let face = winda.sys.wide("Segoe UI")
     let font = winda.sys.Api.font_new(0 - px, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face)
     winda.sys.Api.free(face)
     let old = winda.sys.Api.dc_use(dc, font)
     let cell = winda.sys.Api.calloc(1, 8)
-    let long: u64 = 0
+    let out: Vec<f64> = []
     for n in names {
         let w = winda.sys.wide(n)
         let _ = winda.sys.Api.text_size(dc, w, winda.sys.Api.wide_len(w), cell)
         winda.sys.Api.free(w)
-        long = std.num.max(long, winda.sys.r32(cell).to_u64())
+        out.push(winda.sys.r32(cell).to_f64())
     }
     winda.sys.Api.free(cell)
     let _ = winda.sys.Api.dc_use(dc, old)
     let _ = winda.sys.Api.gdi_free(font)
     let _ = winda.sys.Api.dc_free(0, dc)
-    long.to_f64()
+    out
 }
 
 /// Works out the columns and row heights of an icon view for the width there is.
@@ -1738,8 +1756,7 @@ priv fn layout(mut s: State) needs { std.Unsafe, Os } {
         std.ffi.MutPtr.from_raw<f64>(c + 24).write(if m == LIST { 0.0 } else { 24.0 })
         winda.ui.set(s.tiles, winda.api.CONTROL, winda.api.CONTROL_PUT_PADDING, c)
         winda.sys.Api.free(c)
-        // All columns of the list are as wide as the longest name.
-        if m == LIST { s.list_w = longest_name(s) + 66.0 }
+        if m != LIST { list_bar(mut s, 0) }
     }
     let on_brush = if s.dark { "#343434" } else { "#E6F3FF" }
     for p in [("ToDetails", d), ("ToLarge", mode(s) == LARGE)] {

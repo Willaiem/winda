@@ -18,6 +18,7 @@ The goal is a window that looks and behaves exactly like File Explorer. It isn't
 - WinUI smooths text differently from File Explorer's file list.
 - In folders with more than 3000 items, all icon rows have the same height.
 - A row shows 11 columns at most, and the name is always the first one.
+- In the list view the thumb of the scroll bar is longer than in File Explorer.
 - The dialog that picks columns is not compared in the light theme.
 - The scroll bar of a long filter menu shows only while the pointer is on it, and the look of these menus in the light theme is not compared.
 - While renaming a name of several lines in an icon view, each line is 1 pixel taller.
