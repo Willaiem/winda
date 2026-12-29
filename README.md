@@ -7,7 +7,7 @@ The goal is a window that looks and behaves exactly like File Explorer. It isn't
 ## What works
 
 - Tabs, including reordering, moving between windows and dragging one out
-- All eight view modes, sorting, grouping, and the views File Explorer saved for a folder
+- All eight view modes, sorting and grouping, remembered per folder and shared with File Explorer
 - Dragging files between folders, the sidebar and other windows
 - Copy, paste, rename, delete, undo, ZIP, search, and the preview and details panes
 - Home, This PC, Libraries, Network, the Recycle Bin and ZIP files
@@ -16,7 +16,6 @@ The goal is a window that looks and behaves exactly like File Explorer. It isn't
 ## Known differences
 
 - WinUI smooths text differently from File Explorer's file list.
-- View changes made in winda aren't saved for File Explorer.
 - In folders with more than 600 items, all icon rows have the same height.
 - Display scaling above 100% is untested.
 - The classic right-click menu is a few pixels wider, and each dividing line takes 2 more pixels.
