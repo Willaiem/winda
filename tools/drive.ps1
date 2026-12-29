@@ -1,0 +1,91 @@
+﻿# Starts build\winda.exe on a copy of the sample folder and runs steps against it. Start it through hidden.ps1.
+# Steps, one per line:
+#   invoke:NAME  last:NAME (the rightmost menu entry of that name)  select:NAME  add:NAME  menu:NAME  set:NAME=TEXT  key:VK  wait:MS  ls  need:FILE (stops unless the test folder has it)  tree:TEXT  shot:FILE  folder:PATH (first line only)
+param([Parameter(Mandatory)][string[]]$Steps, [string]$Exe = "$PSScriptRoot\..\build\winda.exe", [switch]$Native)
+$ErrorActionPreference = 'Stop'
+$work = [IO.Path]::GetFullPath("$PSScriptRoot\..\build\work-$PID")
+Copy-Item -Recurse "$PSScriptRoot\..\build\sample" $work
+$folder = $work
+if ($Steps[0] -like 'folder:*') { $folder = $Steps[0].Substring(7); $Steps = $Steps[1..($Steps.Count - 1)] }
+Add-Type -AssemblyName System.Drawing
+$uia = [Reflection.Assembly]::LoadWithPartialName('UIAutomationClient'); Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -ReferencedAssemblies System.Collections, System.Runtime -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class D {
+  public delegate bool P(IntPtr h, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, P p, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h, string n);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+  public static List<string> Drops(IntPtr top) { var o = new List<string>(); P f = (h, l) => { R r; GetWindowRect(h, out r); o.Add(h + " " + Cls(h) + " visible=" + IsWindowVisible(h) + " drop=" + GetProp(h, "OleDropTargetInterface") + " ex=" + GetWindowLong(h, -20).ToString("x") + " " + r.L + "," + r.T + "," + r.Ri + "," + r.B); return true; }; f(top, IntPtr.Zero); EnumChildWindows(top, f, IntPtr.Zero); return o; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string n);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out R p);
+  [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint t, byte[] i);
+  public static string Mouse(IntPtr top, uint m, int w) { uint q; uint t = GetWindowThreadProcessId(top, out q); var i = new byte[72]; i[0] = 72; GetGUIThreadInfo(t, i); var c = (IntPtr)BitConverter.ToInt64(i, 24); R p; bool ok = GetCursorPos(out p); PostMessage(c, m, (IntPtr)w, IntPtr.Zero); return "capture " + c + " " + Cls(c) + " cursor " + ok + " " + p.L + "," + p.T; }
+  public static string Cls(IntPtr h) { var s = new StringBuilder(200); GetClassName(h, s, 200); return s.ToString(); }
+  public static List<IntPtr> Tops(uint pid) { var o = new List<IntPtr>(); EnumWindows((h, l) => { uint q; GetWindowThreadProcessId(h, out q); R r; GetWindowRect(h, out r); if (q == pid && IsWindowVisible(h) && r.Ri - r.L > 20) o.Add(h); return true; }, IntPtr.Zero); return o; }
+  public static IntPtr Named(string cls) { IntPtr f = IntPtr.Zero; EnumWindows((h, l) => { if (Cls(h) == cls && IsWindowVisible(h)) { f = h; return false; } return true; }, IntPtr.Zero); return f; }
+  public static IntPtr Child(IntPtr top, string cls) { IntPtr f = IntPtr.Zero; EnumChildWindows(top, (h, l) => { if (Cls(h) == cls) { f = h; return false; } return true; }, IntPtr.Zero); return f; }
+}
+'@
+[void][D]::SetProcessDpiAwarenessContext([IntPtr]-4)
+$A = [Windows.Automation.AutomationElement]; $all = [Windows.Automation.Condition]::TrueCondition
+$err = "$([IO.Path]::GetTempPath())winda-err-$PID.txt"; Set-Content $err ""
+# The native Explorer gets its own process, on this desktop only. Its windows are found by desktop, not by process.
+$before = @(Get-Process explorer -ErrorAction Ignore | % Id)
+$p = if ($Native) { Start-Process -FilePath "$env:WINDIR\explorer.exe" -ArgumentList "/separate,$folder" -PassThru } else { Start-Process -FilePath $Exe -ArgumentList $folder -PassThru -RedirectStandardError $err }
+if ($Native) { for ($i = 0; $i -lt 80; $i++) { $w = [D]::Named('CabinetWClass'); if ($w -ne [IntPtr]::Zero) { $o = [uint32]0; [void][D]::GetWindowThreadProcessId($w, [ref]$o); if ($before -contains [int]$o) { throw 'the window belongs to the running shell; not touching it' }; $p = Get-Process -Id $o; break }; Start-Sleep -Milliseconds 100 }; if ($w -eq [IntPtr]::Zero) { "no native window on this desktop; explorer pids now: $((Get-Process explorer | % Id) -join ',') before: $($before -join ',')" } }
+function Get-Pic([IntPtr]$h) { $r = New-Object D+R; [void][D]::GetWindowRect($h, [ref]$r); $b = New-Object Drawing.Bitmap ($r.Ri - $r.L), ($r.B - $r.T); $g = [Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc(); [void][D]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); , @($b, $r) }
+function Find-All { foreach ($w in [D]::Tops($p.Id)) { $A::FromHandle($w).FindAll('Descendants', $all) } }
+$ap = $A::AutomationIdProperty; $np = $A::NameProperty; $PC = [Windows.Automation.PropertyCondition]
+function Find-Any($c) { foreach ($w in [D]::Tops($p.Id)) { $e = $A::FromHandle($w).FindFirst('Descendants', $c); if ($e) { return $e } } }
+function Find-One([string]$n) { $e = Find-Any ($PC::new($ap, $n)); if (-not $e) { $e = Find-Any ($PC::new($np, $n)) }; if (-not $e) { throw "no element '$n'" }; $e }
+function Find-Item([string]$n) { if ($Native) { $x = Find-Any ([Windows.Automation.AndCondition]::new($PC::new($np, $n), $PC::new($A::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))); if (-not $x) { throw "no row '$n'" }; return $x }; $f = try { Find-One 'List' } catch { $null }; if (-not $f -or $f.Current.IsOffscreen) { $f = Find-One 'Tiles' }; $x = $f.FindFirst('Descendants', $PC::new($np, $n)); if (-not $x) { throw "no row '$n'" }
+  $w = [Windows.Automation.TreeWalker]::ControlViewWalker; while ($x -and $x.Current.ControlType.ProgrammaticName -notmatch 'Item') { $x = $w.GetParent($x) }; $x }
+try {
+  for ($i = 0; $i -lt 60 -and -not $p.HasExited; $i++) { $t = [D]::Tops($p.Id); if ($t.Count) { break }; Start-Sleep -Milliseconds 100 }
+  $h = if ($Native) { $w } else { $t[0] }; [void][D]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1200, 760, 0x14); Start-Sleep -Milliseconds 1000
+  foreach ($s in $Steps) {
+    if (-not $s) { continue }
+    if ($s -like 'need:*') { if (Test-Path (Join-Path $work $s.Substring(5))) { continue }; "STOPPED: no $($s.Substring(5))"; break }
+    if ($p.HasExited) { "exited $($p.ExitCode) before $s"; break }
+    $verb, $arg = $s -split ':', 2
+    try {
+      switch ($verb) {
+        invoke { $e = Find-One $arg; $q = $null; if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$q)) { $q.Invoke() } elseif ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$q)) { $q.Toggle() } else { $e.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } }
+        last { $c = $PC::new($np, $arg); $e = $null; foreach ($w in [D]::Tops($p.Id)) { foreach ($y in $A::FromHandle($w).FindAll('Descendants', $c)) { if ($y.Current.ControlType.ProgrammaticName -match 'MenuItem') { $r = $y.Current.BoundingRectangle; if (-not $e -or $r.X -gt $e.Current.BoundingRectangle.X) { $e = $y } } } }; if (-not $e) { throw "no menu item '$arg'" }; $q = $null; if ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$q)) { $q.Toggle() } elseif ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$q)) { $q.Invoke() } else { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } }
+        select { (Find-Item $arg).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+        tab { (Find-One $arg).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+        add { (Find-Item $arg).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection() }
+        set { $n, $v = $arg -split '=', 2; $e = Find-One $n; if ($e.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) { $e = $e.FindFirst('Descendants', $PC::new($A::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)) }; $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($v) }
+        menu { $c = [D]::Child($h, "SHELLDLL_DefView"); $l = if ($arg) { $x, $y = $arg -split ","; [IntPtr](([int]$y -shl 16) -bor [int]$x) } else { [IntPtr](-1) }; [void][D]::PostMessage($c, 0x7B, $c, $l) }
+        focus { (Find-One $arg).SetFocus() }
+        key { $c = if ($Native) { [D]::Child($h, 'DirectUIHWND') } else { [D]::Child($h, 'Microsoft.UI.Content.DesktopChildSiteBridge') }; $i = if ($Native) { [IntPtr]::Zero } else { [D]::Child($h, 'InputSiteWindowClass') }; if ($i -ne [IntPtr]::Zero) { $c = $i }; [void][D]::PostMessage($c, 0x100, [IntPtr][int]$arg, [IntPtr]1); [void][D]::PostMessage($c, 0x101, [IntPtr][int]$arg, [IntPtr]0xC0000001L) }
+        wait { Start-Sleep -Milliseconds ([int]$arg) }
+        ls { "ls: " + ((Get-ChildItem -Recurse $work | % { $_.FullName.Substring($work.Length + 1) }) -join ', ') }
+        size { $x, $y = $arg -split ","; [void][D]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, [int]$x, [int]$y, 0x16) }
+        at { $x, $y = $arg -split ","; [void][D]::SetWindowPos($h, [IntPtr]::Zero, [int]$x, [int]$y, 0, 0, 0x15) }
+        mouse { $m, $w = $arg -split ","; [D]::Mouse($h, [uint32]$m, [int]$w) }
+        close { [void][D]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); if ($p.WaitForExit(8000)) { "exit code {0:x}" -f $p.ExitCode } else { "still open" } }
+        click { $x, $y = $arg -split ","; $l = [IntPtr](([int]$y -shl 16) -bor [int]$x); foreach ($n in "InputSiteWindowClass", "Microsoft.UI.Content.DesktopChildSiteBridge") { $c = [D]::Child($h, $n); foreach ($m in @(0x200, 0), @(0x201, 1), @(0x202, 0)) { [void][D]::PostMessage($c, $m[0], [IntPtr]$m[1], $l); Start-Sleep -Milliseconds 60 } } }
+        hscroll { $q = $null; foreach ($e in (Find-All)) { if ($e.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$q) -and $q.Current.HorizontallyScrollable) { $q.SetScrollPercent([double]$arg, -1); "scrolled $($e.Current.AutomationId)" } } }
+        drops { [D]::Drops($h) }
+        wins { [D]::Tops($p.Id) | % { "win $_ $([D]::Cls($_))" } }
+        tree { Find-All | ? { $_.Current.Name -like "*$arg*" } | % { $c = $_.Current; "  $($c.ControlType.ProgrammaticName) '$($c.Name)' #$($c.AutomationId) $($c.BoundingRectangle)" } }
+        shot { $b = New-Object Drawing.Bitmap 1200, 760; $g = [Drawing.Graphics]::FromImage($b); $l = [D]::Tops($p.Id); $l.Reverse(); foreach ($w in $l) { $r = Get-Pic $w; $g.DrawImage($r[0], $r[1].L, $r[1].T) }; $g.Dispose(); $b.Save($arg) }
+        default { throw 'unknown step' }
+      }
+    } catch { "STEP $s FAILED: $($_.Exception.Message)" }
+    Start-Sleep -Milliseconds 300
+  }
+  if ($p.HasExited) { "exited $($p.ExitCode)" }
+} finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }; Get-Content $err; Remove-Item $err; if ($work -like '*\build\work-*') { Remove-Item -Recurse -Force $work } }
