@@ -186,6 +186,22 @@ pub fn child(panel: u64, i: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda
     v
 }
 
+/// Moves a scroll viewer sideways to `x` at once.
+pub fn scroll_across(view: u64, x: f64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let f = winda.sys.factory("Windows.Foundation.PropertyValue", winda.api.PROPERTY_VALUE_STATICS) ?? 0
+    if f == 0 { return }
+    let cell = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Com.cdc(winda.sys.slot(f, winda.api.PROPERTY_VALUE_STATICS_CREATE_DOUBLE), f, x, cell)
+    let boxed = winda.sys.r64(cell)
+    // IReference<Double>
+    let v = winda.sys.cast(boxed, "2f2d6c29-5473-5f3e-92e7-96572bb990e2") ?? 0
+    let _ = winda.sys.Com.c6(winda.sys.slot(view, winda.api.SCROLL_VIEWER_CHANGE_VIEW_WITH_OPTIONAL_ANIMATION), view, v, 0, 0, 1, cell)
+    winda.sys.Api.free(cell)
+    winda.sys.release(v)
+    winda.sys.release(boxed)
+    winda.sys.release(f)
+}
+
 /// A `u32` boxed as an object, used as a list item.
 pub fn box_index(n: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let f = winda.sys.factory("Windows.Foundation.PropertyValue", winda.api.PROPERTY_VALUE_STATICS) ?? 0

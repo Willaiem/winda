@@ -3585,8 +3585,56 @@ priv fn rename_done(mut s: State, commit: bool) needs { std.Unsafe, Os } {
 
 priv fn down(vk: i32) -> bool needs { std.Unsafe, Os } { winda.sys.Api.key_state(vk) < 0 }
 
-/// Moves through an icon view with uneven rows, whose plain panel gives the list no rows to follow. False when the
-/// keyboard is not on a tile.
+/// The left and right edge of a column in the list view.
+priv fn list_col(s: State, c: u64) -> (f64, f64) {
+    let i = c * s.list_deep
+    let x = s.list_off[i] + c.to_f64() * s.list_w + 14.0
+    // The empty edge of the view belongs to the first column.
+    (if c == 0 { 0.0 } else { x }, x + s.list_own[i] - 10.0)
+}
+
+/// Where a key leads from item `at` in the list view, and how far the view scrolls then. A page key goes to the last
+/// column that shows whole, then a page further, and stays in its row.
+priv fn list_goal(s: State, at: u64, k: u64) -> (u64, f64) needs { std.Unsafe, Os } {
+    let n = s.items.len()
+    let deep = s.list_deep
+    let last = (n - 1) / deep
+    let col = at / deep
+    let seen = winda.ui.get_f(s.tiles_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_HORIZONTAL_OFFSET)
+    let wide = winda.ui.get_f(s.tiles_view, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 10.0
+    let to = if k == 36 { 0 } else if k == 35 { n - 1 } else if k == 38 { if at > 0 { at - 1 } else { 0 } } else if k == 40 { std.num.min(at + 1, n - 1) }
+        else if k == 37 { if col > 0 { at - deep } else { at } } else if k == 39 { if at + deep < n { at + deep } else { at } } else { at }
+    let here = list_col(s, col)
+    if k == 34 {
+        if col == last { return (n - 1, seen) }
+        let goal = col
+        while goal < last && list_col(s, goal + 1).1 <= seen + wide { goal += 1 }
+        if goal == col {
+            while goal < last && list_col(s, goal + 1).1 - here.0 <= wide { goal += 1 }
+            if goal == col { goal += 1 }
+            seen = here.0
+        }
+        return (std.num.min(goal * deep + at % deep, n - 1), seen)
+    }
+    if k == 33 {
+        if col == 0 { return (0, 0.0) }
+        let goal = col
+        while goal > 0 && list_col(s, goal - 1).0 >= seen { goal -= 1 }
+        if goal == col {
+            while goal > 0 && here.1 - list_col(s, goal - 1).0 <= wide { goal -= 1 }
+            if goal == col { goal -= 1 }
+            seen = std.num.max(here.1 - wide, 0.0)
+        }
+        return (goal * deep + at % deep, seen)
+    }
+    let there = list_col(s, to / deep)
+    if there.1 > seen + wide { seen = there.1 - wide }
+    if there.0 < seen { seen = there.0 }
+    (to, seen)
+}
+
+/// Moves through an icon view with uneven rows, whose plain panel gives the list no rows to follow, or through a list view,
+/// whose items are not where its panel put them. False when the keyboard is not on a tile.
 priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool needs { std.Unsafe, Os } {
     let src = winda.ui.get(args, winda.api.ROUTED_EVENT_ARGS, winda.api.ROUTED_EVENT_ARGS_GET_ORIGINAL_SOURCE)
     let d = winda.sys.cast(src, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
@@ -3596,16 +3644,18 @@ priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
     winda.sys.release(src)
     let n = s.items.len()
     if at >= n { winda.sys.release(map); return false }
+    let list: Option<(u64, f64)> = if mode(s) == LIST { .Some(list_goal(s, at, k)) } else { .None }
     let row = at / s.across
     let col = at % s.across
     let page = winda.ui.get_f(el(s, "Files"), winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
     let goal = row
-    if k == 34 { while goal + 1 < s.tops.len() && s.tops[goal + 1] - s.tops[row] + s.tall[goal + 1].to_f64() <= page { goal += 1 } }
-    if k == 33 { while goal > 0 && s.tops[row] - s.tops[goal - 1] + s.tall[row].to_f64() <= page { goal -= 1 } }
+    let v = if list.is_some() { 0 } else { k }
+    if v == 34 { while goal + 1 < s.tops.len() && s.tops[goal + 1] - s.tops[row] + s.tall[goal + 1].to_f64() <= page { goal += 1 } }
+    if v == 33 { while goal > 0 && s.tops[row] - s.tops[goal - 1] + s.tall[row].to_f64() <= page { goal -= 1 } }
     // A tile taller than the window still moves by a row.
-    if k == 40 || (k == 34 && goal == row) { goal = std.num.min(row + 1, s.tops.len() - 1) }
-    if (k == 38 || (k == 33 && goal == row)) && row > 0 { goal = row - 1 }
-    let to = if k == 36 { 0 } else if k == 35 { n - 1 } else if k == 37 { if at > 0 { at - 1 } else { 0 } } else if k == 39 { std.num.min(at + 1, n - 1) } else { std.num.min(goal * s.across + col, n - 1) }
+    if v == 40 || (v == 34 && goal == row) { goal = std.num.min(row + 1, s.tops.len() - 1) }
+    if (v == 38 || (v == 33 && goal == row)) && row > 0 { goal = row - 1 }
+    let to = if list is .Some(g) { g.0 } else if k == 36 { 0 } else if k == 35 { n - 1 } else if k == 37 { if at > 0 { at - 1 } else { 0 } } else if k == 39 { std.num.min(at + 1, n - 1) } else { std.num.min(goal * s.across + col, n - 1) }
     // After a click the selection starts at the clicked tile.
     if !shift { s.key_from = to } else if s.stepped != at { s.key_from = at }
     s.stepped = to
@@ -3622,6 +3672,7 @@ priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
     let _ = c != 0 && winda.ui.focus(c)
     winda.sys.release(c)
     winda.sys.release(map)
+    if list is .Some(g) { winda.ui.scroll_across(s.tiles_view, g.1) }
     if !ctrl || shift { selection_changed(mut s) }
     true
 }
@@ -3656,7 +3707,7 @@ priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
         else if shift && k == 121 { CLASSIC } else { 0 }
     if a != 0 { handled(args); act(mut s, a); return }
     if !typing && k == 93 { handled(args); context(mut s, 0); return }
-    if !typing && !alt && k >= 33 && k <= 40 && s.tall.len() > 0 && step(mut s, args, k, ctrl, shift) { handled(args); return }
+    if !typing && !alt && k >= 33 && k <= 40 && (s.tall.len() > 0 || mode(s) == LIST && s.groups.len() == 0 && s.tiles_view != 0) && step(mut s, args, k, ctrl, shift) { handled(args); return }
     if ctrl && k == 'N' { handled(args); new_window(s.tabs[s.cur].place); return }
     if (ctrl && (k == 'F' || k == 'E')) || k == 114 { handled(args); let _ = winda.ui.focus(el(s, "Search")); return }
     if ctrl && k == 9 {

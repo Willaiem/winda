@@ -167,6 +167,7 @@ pub shareable extern service Com {
     @indirect fn c5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32
     @indirect fn c6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> i32
     @indirect fn cd(f: u64, a: u64, x: f64) -> i32
+    @indirect fn cdc(f: u64, a: u64, x: f64, b: u64) -> i32
 }
 
 /// A failed COM or Win32 call.
