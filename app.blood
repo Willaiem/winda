@@ -239,6 +239,7 @@ pub struct State {
     /// The text the box of a rename was last fitted to.
     rename_text: str = ""
     rename_box: u64 = 0
+    rename_rich: bool = false
     select_new: Vec<str> = []
     query: str = ""
     group: u32 = 0
@@ -1540,7 +1541,8 @@ priv fn fact(row: u64, i: u64, label: str, value: str) needs { std.Unsafe, Os } 
 }
 
 /// How wide an item is. Columns of icons share out the space that is left in a row, unless they are grouped.
-/// Whether the rows of the icon view are as tall as their longest name. That panel makes every tile at once, so big folders use even rows.
+/// Whether the rows of the icon view are as tall as their longest name.
+/// That panel makes every tile at once, so big folders use even rows.
 priv fn uneven(s: State) -> bool { mode(s) <= MEDIUM && s.group == 0 && s.items.len() <= 3000 }
 
 /// Cuts a name into the lines File Explorer shows: at a space, or else after any letter. The fourth line keeps the rest.
@@ -1555,8 +1557,9 @@ priv fn cut_name(name: str, room: u64, letters: Map<str, u64>) -> str {
             let j = i + 1
             while j < name.len() && !name.is_char_boundary(j) { j += 1 }
             used += letters.lookup(name[i..j].clone()) ?? 7
-            if used > room && i > start { break }
+            // A space that ends a line needs no room.
             if name.byte(i) == 32 { space = i }
+            if used > room && i > start { break }
             i = j
         }
         if i >= name.len() { break }
@@ -1575,6 +1578,7 @@ test "names are cut at spaces and letters" {
     assert cut_name("aab", 30, w) == "aab"
     assert cut_name("aa-bb", 30, w) == "aa-\nbb"
     assert cut_name("aa bb", 40, w) == "aa\nbb"
+    assert cut_name("aa bb", 20, w) == "aa\nbb"
     assert cut_name("aaaaaaaaaaaa", 20, w) == "aa\naa\naa\naaaaaa"
 }
 
@@ -1588,8 +1592,8 @@ priv fn cut_names(mut s: State) needs { std.Unsafe, Os } {
     winda.sys.Api.free(face)
     let old = winda.sys.Api.dc_use(dc, font)
     let cell = winda.sys.Api.calloc(1, 8)
-    // The text has 61 pixels under a 48 pixel icon.
-    let room = tile_px(mode(s)).to_u64() + (if mode(s) == MEDIUM { 13 } else { 1 })
+    // The highlight without 13 pixels
+    let room: u64 = if mode(s) == EXTRA_LARGE { 258 } else if mode(s) == LARGE { 92 } else { 61 }
     for n in 0..s.items.len() {
         let name = shown_name(s, n)
         let i: u64 = 0
@@ -3362,8 +3366,11 @@ priv fn rename_start(mut s: State) needs { std.Unsafe, Os } {
     }
     let icons = mode(s) < SMALL || mode(s) == TILES
     // Wrapping also keeps away the button that clears the box, and the box is always wider than its text.
-    let b = winda.ui.load("<TextBox TextWrapping=\"Wrap\" TextAlignment=\"${if icons { "Center" } else { "Left" }}\" FontFamily=\"Segoe UI\" BorderThickness=\"1\" FontSize=\"${if mode(s) == CONTENT { "15" } else { "12" }}\" MinHeight=\"0\" MinWidth=\"0\" Padding=\"${if icons { "2,1,2,0" } else { "3,1,0,0" }}\" CornerRadius=\"0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Left\" Grid.RowSpan=\"9\" Grid.ColumnSpan=\"9\" SelectionHighlightColor=\"#0078D7\"><TextBox.Resources><Thickness x:Key=\"TextControlBorderThemeThicknessFocused\">1</Thickness>$res</TextBox.Resources></TextBox>") ?? 0
-    winda.ui.set_s(b, winda.api.TEXT_BOX, winda.api.TEXT_BOX_PUT_TEXT, name)
+    // The lines of a TextBox are 16 pixels high, and File Explorer's 15. Only a RichEditBox can change that.
+    s.rename_rich = mode(s) < SMALL
+    let kind = if s.rename_rich { "RichEditBox" } else { "TextBox" }
+    let b = winda.ui.load("<$kind${if s.rename_rich { " AcceptsReturn=\"False\" IsSpellCheckEnabled=\"False\" DisabledFormattingAccelerators=\"All\"" } else { "" }} TextWrapping=\"Wrap\" TextAlignment=\"${if icons { "Center" } else { "Left" }}\" FontFamily=\"Segoe UI\" BorderThickness=\"1\" FontSize=\"${if mode(s) == CONTENT { "15" } else { "12" }}\" MinHeight=\"0\" MinWidth=\"0\" Padding=\"${if s.rename_rich { "2,2,2,0" } else if icons { "2,1,2,0" } else { "3,1,0,0" }}\" CornerRadius=\"0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Left\" Grid.RowSpan=\"9\" Grid.ColumnSpan=\"9\" SelectionHighlightColor=\"#0078D7\"><$kind.Resources><Thickness x:Key=\"TextControlBorderThemeThicknessFocused\">1</Thickness>$res</$kind.Resources></$kind>") ?? 0
+    if s.rename_rich { rich_text(b, name) } else { winda.ui.set_s(b, winda.api.TEXT_BOX, winda.api.TEXT_BOX_PUT_TEXT, name) }
     let label = winda.ui.child(r, 1)
     // The box floats over the list, since it can be larger than the file's own place.
     let e = winda.sys.cast(b, winda.api.UI_ELEMENT) ?? 0
@@ -3380,11 +3387,59 @@ priv fn rename_start(mut s: State) needs { std.Unsafe, Os } {
     let _ = winda.ui.focus(b)
     // File Explorer selects the name without its extension.
     let stem = if s.items[i].folder { utf16_len(name) } else { utf16_len(stem_of(name)) }
-    let tb = winda.sys.cast(b, winda.api.TEXT_BOX) ?? 0
-    let _ = winda.sys.Com.c3(winda.sys.slot(tb, winda.api.TEXT_BOX_SELECT), tb, 0, stem)
+    if s.rename_rich {
+        let r = rich_range(b)
+        let _ = winda.sys.Com.c3(winda.sys.slot(r, winda.api.TEXT_RANGE_SET_RANGE), r, 0, stem)
+        winda.sys.release(r)
+    } else {
+        let tb = winda.sys.cast(b, winda.api.TEXT_BOX) ?? 0
+        let _ = winda.sys.Com.c3(winda.sys.slot(tb, winda.api.TEXT_BOX_SELECT), tb, 0, stem)
+        winda.sys.release(tb)
+    }
     on(s, b, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_ADD_KEY_DOWN, EV_RENAME_KEY, 0)
     on(s, b, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_ADD_LOST_FOCUS, EV_RENAME_LEFT, 0)
-    for p in [tb, e, kids, label, r] { winda.sys.release(p) }
+    for p in [e, kids, label, r] { winda.sys.release(p) }
+}
+
+priv fn rich_document(b: u64) -> u64 needs { std.Unsafe, Os } {
+    let d = winda.ui.get(b, winda.api.RICH_EDIT_BOX, winda.api.RICH_EDIT_BOX_GET_DOCUMENT)
+    let v = winda.sys.cast(d, winda.api.TEXT_DOCUMENT) ?? 0
+    winda.sys.release(d)
+    v
+}
+
+/// The selection of a RichEditBox.
+priv fn rich_range(b: u64) -> u64 needs { std.Unsafe, Os } {
+    let d = rich_document(b)
+    let r = winda.sys.get(d, winda.api.TEXT_DOCUMENT_GET_SELECTION) ?? 0
+    let v = winda.sys.cast(r, winda.api.TEXT_RANGE) ?? 0
+    winda.sys.release(r)
+    winda.sys.release(d)
+    v
+}
+
+/// Puts a name into a RichEditBox, in lines of 15 pixels.
+priv fn rich_text(b: u64, name: str) needs { std.Unsafe, Os } {
+    let d = rich_document(b)
+    let f = winda.sys.get(d, winda.api.TEXT_DOCUMENT_GET_DEFAULT_PARAGRAPH_FORMAT) ?? 0
+    // Exactly, in points
+    let _ = winda.sys.Com.n3(winda.sys.slot(f, winda.api.TEXT_PARAGRAPH_FORMAT_SET_LINE_SPACING), f, 5, 11.25)
+    let _ = winda.sys.Com.c2(winda.sys.slot(d, winda.api.TEXT_DOCUMENT_SET_DEFAULT_PARAGRAPH_FORMAT), d, f)
+    let h = winda.sys.hstring(name)
+    let _ = winda.sys.Com.c3(winda.sys.slot(d, winda.api.TEXT_DOCUMENT_SET_TEXT), d, 0, h)
+    let _ = winda.sys.Api.hstring_free(h)
+    winda.sys.release(f)
+    winda.sys.release(d)
+}
+
+/// The text in the box of a rename. A RichEditBox ends it with a line break, and a pasted text can have more lines.
+priv fn rename_typed(s: State) -> str needs { std.Unsafe, Os } {
+    if !s.rename_rich { return winda.ui.get_s(s.rename_box, winda.api.TEXT_BOX, winda.api.TEXT_BOX_GET_TEXT) }
+    let d = rich_document(s.rename_box)
+    let text = winda.sys.text_h(winda.sys.get1(d, winda.api.TEXT_DOCUMENT_GET_TEXT, 0) ?? 0)
+    winda.sys.release(d)
+    let lines = text.split("\r")
+    if lines.len() == 0 { "" } else { lines[0].clone() }
 }
 
 priv fn utf16_len(s: str) -> u64 {
@@ -3409,7 +3464,7 @@ test "the stem stops at the last dot" {
 /// Puts the box of a rename over the name and makes it as large as the text in it, as File Explorer does.
 priv fn rename_fit(mut s: State) needs { std.Unsafe, Os } {
     let .Some(i) = s.rename_at else { return }
-    let text = winda.ui.get_s(s.rename_box, winda.api.TEXT_BOX, winda.api.TEXT_BOX_GET_TEXT)
+    let text = rename_typed(s)
     if text == s.rename_text { return }
     let r = item_root(s, i)
     if r == 0 { return }
@@ -3431,11 +3486,11 @@ priv fn rename_fit(mut s: State) needs { std.Unsafe, Os } {
         margins(s.rename_box, p.0 - 4.0, p.1 - 2.0, 0.0)
     } else if icons {
         // The highlight is the widest that the box gets.
-        let room = winda.ui.get_f(r, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - (if mode(s) == MEDIUM { 3.0 } else { 7.0 })
+        let room = winda.ui.get_f(r, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - (match mode(s) { MEDIUM => 3.0, LARGE => 7.0, _ => 1.0 })
         let tile = place_in(s, r, el(s, "Files"))
         let w = std.num.min(wide, room)
         winda.ui.width(s.rename_box, w)
-        margins(s.rename_box, tile.0 + (if mode(s) == MEDIUM { 2.0 } else { 4.0 }) + ((room - w) / 2.0).to_u64().to_f64(), p.1 - 2.0, 0.0)
+        margins(s.rename_box, tile.0 + (match mode(s) { MEDIUM => 2.0, LARGE => 4.0, _ => 1.0 }) + ((room - w) / 2.0).to_u64().to_f64(), p.1 - 2.0, 0.0)
     } else {
         winda.ui.width(s.rename_box, wide)
         winda.ui.set_f(s.rename_box, fe, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, 19.0)
@@ -3482,7 +3537,7 @@ priv fn dim_row(s: State, i: u64, color: str) needs { std.Unsafe, Os } {
 priv fn rename_done(mut s: State, commit: bool) needs { std.Unsafe, Os } {
     let .Some(i) = s.rename_at else { return }
     s.rename_at = .None
-    let name = winda.ui.get_s(s.rename_box, winda.api.TEXT_BOX, winda.api.TEXT_BOX_GET_TEXT).trim()
+    let name = rename_typed(s).trim()
     let kids = winda.ui.get(el(s, "Files"), winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
     winda.ui.remove(kids, winda.ui.count(kids) - 1)
     winda.sys.release(kids)
@@ -3529,15 +3584,15 @@ priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
         select(mut s, [i for i in std.num.min(s.key_from, to)..std.num.max(s.key_from, to) + 1])
         s.redraw = false
     } else if !ctrl { winda.ui.set(s.tiles, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, to) }
-    let c = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_CONTAINER_FROM_INDEX, to) ?? 0
-    let _ = c != 0 && winda.ui.focus(c)
-    winda.sys.release(c)
-    winda.sys.release(map)
     let items = winda.ui.items(s.tiles)
     let b = winda.ui.at(items, to)
     winda.ui.set(s.tiles, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_SCROLL_INTO_VIEW, b)
     winda.sys.release(b)
     winda.sys.release(items)
+    let c = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_CONTAINER_FROM_INDEX, to) ?? 0
+    let _ = c != 0 && winda.ui.focus(c)
+    winda.sys.release(c)
+    winda.sys.release(map)
     if !ctrl || shift { selection_changed(mut s) }
     true
 }
@@ -3550,7 +3605,19 @@ priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
     let alt = down(18)
     let src = winda.ui.get(args, winda.api.ROUTED_EVENT_ARGS, winda.api.ROUTED_EVENT_ARGS_GET_ORIGINAL_SOURCE)
     let box = winda.sys.cast(src, winda.api.TEXT_BOX) ?? 0
-    let typing = box != 0
+    let rich = winda.sys.cast(src, winda.api.RICH_EDIT_BOX) ?? 0
+    let typing = box != 0 || rich != 0
+    winda.sys.release(rich)
+    if rich != 0 && s.rename_box != 0 && ctrl && !alt && k == 'V' {
+        // Only the text, without its fonts. 13 is CF_UNICODETEXT.
+        let r = rich_range(s.rename_box)
+        let _ = winda.sys.Com.c2(winda.sys.slot(r, winda.api.TEXT_RANGE_PASTE), r, 13)
+        winda.sys.release(r)
+        winda.sys.release(box)
+        winda.sys.release(src)
+        handled(args)
+        return
+    }
     winda.sys.release(box)
     winda.sys.release(src)
     let a: u64 = if ctrl && k == 'T' { NEW_TAB } else if ctrl && k == 'W' { CLOSE_TAB } else if (ctrl && k == 'L') || (alt && k == 'D') || k == 115 && !alt { EDIT_ADDRESS }
