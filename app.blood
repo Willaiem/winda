@@ -1950,18 +1950,20 @@ priv fn sift_draw(mut s: State, fresh: bool) needs { std.Unsafe, Os } {
     winda.sys.release(h)
     let fe = winda.api.FRAMEWORK_ELEMENT
     let high = winda.ui.get_f(s.root, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
-    let lines = std.num.min(s.sift_names.len(), std.num.max((high - p.1 - 30.0) / 21.0, 1.0).to_u64())
+    let lines = std.num.min(s.sift_names.len(), std.num.max((high - p.1 - 23.0) / 21.0, 1.0).to_u64())
+    // The menu can cover the lower edge of the window, which is not part of the root.
+    let over = p.1 + 25.0 + lines.to_f64() * 21.0 + 6.0 > high
     let wide = std.num.min(widest(s.sift_names) + 135.0, 264.0)
     let ticks = [s.sifts.any({ f => f.col == c.id && f.name == n }) for n in s.sift_names]
     let left: u64 = if s.sift_col == 0 { 17 } else { 6 }
-    let m = winda.ui.load(winda.view.sift_menu(title(s, c.id), c.w, left, s.sift_names, ticks, if fresh { s.sift_at } else { HEAD }, wide, lines, s.dark)) ?? 0
+    let m = winda.ui.load(winda.view.sift_menu(title(s, c.id), c.w, left, s.sift_names, ticks, if fresh { s.sift_at } else { HEAD }, wide, lines, over, s.dark)) ?? 0
     if m == 0 { return }
     let head = winda.ui.child(m, 0)
     margins(head, p.0, p.1, 0.0)
     // Once a group is ticked, File Explorer draws the title without its frame and lights no line.
     winda.ui.show(head, fresh)
     winda.sys.release(head)
-    let menu = winda.ui.child(m, 1)
+    let menu = winda.ui.find(m, "Menu")
     margins(menu, p.0 + c.w - 16.0, p.1 + 25.0, 0.0)
     winda.sys.release(menu)
     let rows = winda.ui.find(m, "Rows")
@@ -1977,6 +1979,8 @@ priv fn sift_draw(mut s: State, fresh: bool) needs { std.Unsafe, Os } {
     let e = winda.sys.cast(m, winda.api.UI_ELEMENT) ?? 0
     let kids = winda.ui.get(s.root, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
     winda.ui.append(kids, e)
+    // It opens only once it is in the window.
+    if over { winda.ui.set(winda.ui.find(m, "Over"), winda.api.POPUP, winda.api.POPUP_PUT_IS_OPEN, 1) }
     winda.sys.release(kids)
     winda.sys.release(m)
     s.sift_el = e
@@ -1984,6 +1988,8 @@ priv fn sift_draw(mut s: State, fresh: bool) needs { std.Unsafe, Os } {
 
 priv fn sift_drop(mut s: State) needs { std.Unsafe, Os } {
     if s.sift_el == 0 { return }
+    let over = winda.ui.find(s.sift_el, "Over")
+    if over != 0 { winda.ui.set(over, winda.api.POPUP, winda.api.POPUP_PUT_IS_OPEN, 0) }
     let kids = winda.ui.get(s.root, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
     winda.ui.remove(kids, winda.ui.count(kids) - 1)
     winda.sys.release(kids)

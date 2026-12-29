@@ -290,6 +290,17 @@ pub fn cols_message(hwnd: u64, msg: u32, w: u64, l: u64) -> u64 needs { std.Unsa
         winda.sys.Api.free(area)
         paint(w, x, y, right, y + 1, 0x404040)
         paint(w, x, y + 1, right, y + 2, 0x191919)
+        let box = winda.sys.Api.calloc(1, 16)
+        let _ = winda.sys.Api.window_box(list, box)
+        let wide = winda.sys.r32(box + 8) - winda.sys.r32(box) + 4
+        let high = winda.sys.r32(box + 12) - winda.sys.r32(box + 4) + 4
+        let _ = winda.sys.Api.to_client(hwnd, box)
+        let left = winda.sys.r32(box) - 2
+        let top = winda.sys.r32(box + 4) - 2
+        winda.sys.Api.free(box)
+        paint(w, left, top, left + wide, top + high, 0x9B9B9B)
+        paint(w, left + 1, top + 1, left + wide - 1, top + high - 1, 0x191919)
+        for p in [(left, top), (left + wide - 1, top), (left, top + high - 1), (left + wide - 1, top + high - 1)] { paint(w, p.0, p.1, p.0 + 1, p.1 + 1, 0x777777) }
         return 1
     }
     if winda.sys.r64(b + 24) == 0 { return 0 }
@@ -413,6 +424,17 @@ priv fn dark_dialog(hwnd: u64, list: u64) needs { std.Unsafe, winda.sys.Api, win
     winda.sys.Api.free(lines)
     winda.sys.Api.free(field)
     winda.sys.Api.free(plain)
+    // The theme draws the frame of the list in the light colour, so the background draws it instead.
+    let box = winda.sys.Api.calloc(1, 16)
+    let _ = winda.sys.Api.window_box(list, box)
+    let w = winda.sys.r32(box + 8) - winda.sys.r32(box)
+    let h = winda.sys.r32(box + 12) - winda.sys.r32(box + 4)
+    let _ = winda.sys.Api.to_client(hwnd, box)
+    let _ = winda.sys.Api.window_keep(list, -20, winda.sys.Api.window_data(list, -20) & 0xFFFFFDFF)
+    let _ = winda.sys.Api.window_keep(list, -16, winda.sys.Api.window_data(list, -16) & 0xFF7FFFFF)
+    // Its inside stays where it was: SWP_NOZORDER, SWP_NOACTIVATE and SWP_FRAMECHANGED.
+    let _ = winda.sys.Api.window_place(list, 0, winda.sys.r32(box).to_i32() + 2, winda.sys.r32(box + 4).to_i32() + 2, w.to_i32() - 4, h.to_i32() - 4, 0x34)
+    winda.sys.Api.free(box)
     let _ = ask(list, 0x1001, 0, 0x191919)
     let _ = ask(list, 0x1026, 0, 0x191919)
     let _ = ask(list, 0x1024, 0, 0xFFFFFF)
