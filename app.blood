@@ -432,6 +432,8 @@ pub fn start(mut s: State) needs { std.Unsafe, Os } fails { winda.sys.ComError }
     s.nav_el = el(s, "Nav")
     s.quick = el(s, "Quick")
     s.home_files = el(s, "HomeFiles")
+    let last = winda.shell.last_pane()
+    if last != 0 { s.pane_last = last; set_pane(mut s, 0) }
     s.tabs_el = el(s, "Tabs")
     winda.sys.put(s.win, winda.api.WINDOW_SET_TITLE_BAR, winda.sys.cast(el(s, "Drag"), winda.api.UI_ELEMENT)?)?
     let app_win = winda.ui.get(s.win, winda.api.WINDOW2, winda.api.WINDOW2_GET_APP_WINDOW)

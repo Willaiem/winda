@@ -15,15 +15,29 @@ The goal is a window that looks and behaves exactly like File Explorer. It isn't
 
 ## Known differences
 
-- WinUI smooths text differently from File Explorer's file list.
-- In folders with more than 3000 items, all icon rows have the same height.
-- A row shows 11 columns at most, and the name is always the first one.
-- In the list view the thumb of the scroll bar is longer than in File Explorer.
-- The dialog that picks columns is not compared in the light theme.
-- The scroll bar of a long filter menu shows only while the pointer is on it, and the look of these menus in the light theme is not compared.
-- While renaming a name of several lines in an icon view, each line is 1 pixel taller.
-- Display scaling above 100% is untested.
-- The classic right-click menu is a few pixels wider, and each dividing line takes 2 more pixels.
+These can't be fixed with the parts that WinUI offers:
+
+- WinUI smooths text differently from File Explorer's file list, so letters differ by a few shades and names can be 1 pixel wider or narrower.
+- In folders with more than 3000 items, all icon rows have the same height. File Explorer gives each row the height of its longest name. WinUI's panels that make only the visible tiles need equal cells, and when they don't have them they lose positions after a jump to the end. winda therefore uses a plain panel, which makes every tile at once. With 4000 files that takes 2 seconds longer to open, and more with each file.
+- The minimize button is 1 pixel further left than in File Explorer, and the other two buttons of the title bar are 1 pixel lower. Windows draws them.
+
+These are open:
+
+- At the far end of the list view, File Explorer leaves space so that the last page starts with a whole column.
+- File Explorer remembers whether the navigation pane and the side pane are open. winda opens every window with the navigation pane and without a side pane.
+- The preview pane draws no shadow under a picture.
+- The scroll bar of a long filter menu shows only while the pointer is on it.
+- The extraction wizard is light in the dark theme. It is dark in a File Explorer that StartAllBack changes.
+
+These are not compared yet:
+
+- The classic menus, the filter menus and the dialog that picks columns in the light theme
+- Display scaling above 100%
+- Shift and Ctrl with the arrow keys in the list view, and page keys in a list view with groups
+- What "Restore all items" and "Empty Recycle Bin" ask before they start. winda passes both to Windows' shell.
+- Turning hidden files or extensions on and off in File Explorer itself. winda saves both with the shell function `SHGetSetSettings`, and the compact view in the registry value that Windows declares for it.
+
+winda was compared on a PC with StartAllBack, which changes File Explorer. The classic right-click menu is matched to the one that StartAllBack draws, not to the one of plain Windows 11.
 
 ## Building
 
@@ -47,6 +61,7 @@ Run the checks with `blood check` and `blood test`.
 | `app.blood` | The window's state and everything it does |
 | `view.blood` | The XAML |
 | `shell.blood` | Folders, icons, menus and other calls into Windows' shell |
+| `menu.blood` | How the classic right-click menu is drawn |
 | `ui.blood`, `sys.blood` | Helpers for WinUI and Win32 |
 | `api.blood` | WinRT interface ids and method positions, written by `tools/gen-api.sh` |
 | `tools/` | Test tools that compare winda with File Explorer |
