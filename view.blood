@@ -211,12 +211,12 @@ priv fn home(pl: bool, dark: bool) -> str {
 }
 
 /// A group in an icon view. It holds the items but draws only its header, since WinUI shows the group object as the header.
-pub fn group(name: str, shut: bool, place: str, dark: bool) -> str {
+pub fn group(name: str, shut: bool, place: str, arrow: bool, dark: bool) -> str {
     let ink = if dark { "#DEDEDE" } else { "#003399" }
     let dim = if dark { "#DEDEDE" } else { "#6D6D6D" }
-    let arrow = if shut { "&#xE76C;" } else { "&#xE70D;" }
+    let sign = if shut { "&#xE76C;" } else { "&#xE70D;" }
     // The dark theme has a larger, brighter arrow.
-    let mark = if dark && !shut { "<Path Data=\"M0.5,0.5 L5.5,5.5 L10.5,0.5\" Stroke=\"#A6A6A6\" StrokeThickness=\"1\" Width=\"11\" Height=\"6\" Margin=\"0,1,4,0\" VerticalAlignment=\"Center\"/>" } else { "<FontIcon Glyph=\"$arrow\" FontSize=\"11\" Width=\"11\" Margin=\"0,1,4,0\" Foreground=\"$dim\"/>" }
+    let mark = if !arrow { "" } else if dark && !shut { "<Path Data=\"M0.5,0.5 L5.5,5.5 L10.5,0.5\" Stroke=\"#A6A6A6\" StrokeThickness=\"1\" Width=\"11\" Height=\"6\" Margin=\"0,1,4,0\" VerticalAlignment=\"Center\"/>" } else { "<FontIcon Glyph=\"$sign\" FontSize=\"11\" Width=\"11\" Margin=\"0,1,4,0\" Foreground=\"$dim\"/>" }
     "<ItemsControl><ItemsControl.Template><ControlTemplate TargetType=\"ItemsControl\"><StackPanel Orientation=\"Horizontal\" Height=\"29\" Margin=\"$place\" Background=\"Transparent\">$mark<TextBlock Text=\"${winda.ui.esc(name)}\" FontFamily=\"Segoe UI\" FontSize=\"15\" VerticalAlignment=\"Center\" Foreground=\"$ink\"/></StackPanel></ControlTemplate></ItemsControl.Template></ItemsControl>"
 }
 
@@ -248,7 +248,7 @@ pub fn tile(mode: u64, dark: bool) -> str {
     let small = "FontFamily=\"Segoe UI\" FontSize=\"12\" TextTrimming=\"CharacterEllipsis\""
     let inner = match mode {
         0 | 1 | 2 => "<StackPanel Padding=\"4,3,4,4\"><Image Stretch=\"Uniform\" Margin=\"0,-1,0,1\"/><TextBlock $small Margin=\"1,-1,-1,0\" LineHeight=\"15\" LineStackingStrategy=\"BlockLineHeight\" TextAlignment=\"Center\" TextWrapping=\"Wrap\" MaxLines=\"4\"/></StackPanel>"
-        3 | 4 => "<Grid Height=\"21\" Margin=\"${if mode == 4 { "0,-1,0,1" } else { "0" }}\"><Image Width=\"16\" HorizontalAlignment=\"Left\" Margin=\"${if mode == 4 { "32,1,0,-1" } else { "32,0,0,0" }}\"/><TextBlock $small Margin=\"${if mode == 4 { "50,0,4,0" } else { "50,-1,4,1" }}\" VerticalAlignment=\"Center\"/></Grid>"
+        3 | 4 => "<Grid Height=\"21\" Margin=\"${if mode == 4 { "0,-1,0,1" } else { "0" }}\"><Image Width=\"16\" HorizontalAlignment=\"Left\" Margin=\"${if mode == 4 { "32,1,0,-1" } else { "32,0,0,0" }}\"/><TextBlock $small Margin=\"${if mode == 4 { "50,0,-4,0" } else { "50,-1,4,1" }}\" VerticalAlignment=\"Center\"/></Grid>"
         6 => "<Grid Height=\"56\" Margin=\"0,-1,0,1\"><Image Width=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,0,0,0\"/><TextBlock $small Margin=\"57,3,4,0\" TextWrapping=\"Wrap\" MaxLines=\"2\" LineHeight=\"15\" LineStackingStrategy=\"BlockLineHeight\"/><TextBlock Margin=\"57,19,4,0\" $small/><TextBlock Margin=\"57,35,4,0\" $small/></Grid>"
         9 => "<Grid Height=\"56\"><Image Width=\"48\" Height=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,2,0,-2\"/><TextBlock $small Margin=\"57,5,0,0\"/><TextBlock Margin=\"57,36,0,0\" $small/><Grid Margin=\"${if dark { "56,23,0,0" } else { "57,22,0,0" }}\" Width=\"189\" Height=\"13\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Left\" Background=\"${if dark { "#808080" } else { "#E6E6E6" }}\" BorderBrush=\"${if dark { "#646464" } else { "#BCBCBC" }}\" BorderThickness=\"1\"><Border HorizontalAlignment=\"Left\" Background=\"#26A0DA\"/><Border HorizontalAlignment=\"Left\" Background=\"#DA2626\"/></Grid></Grid>"
         _ => "<Grid Height=\"48\" Padding=\"0,0,0,1\" HorizontalAlignment=\"Left\"><Grid.ColumnDefinitions><ColumnDefinition Width=\"2*\"/><ColumnDefinition/></Grid.ColumnDefinitions><Image Width=\"32\" HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Margin=\"34,6,0,0\"/><TextBlock $small Margin=\"72,4,8,0\"/>${fact("72,25,8,0", 0, dim, small)}${fact("0,25,8,0", 1, dim, small)}${fact("0,8,8,0", 1, dim, small)}${fact("0,8,0,0", 0, dim, small).replace("Orientation=", "Width=\"300\" HorizontalAlignment=\"Right\" Orientation=")}${fact("0,25,0,0", 0, dim, small).replace("Orientation=", "Width=\"300\" HorizontalAlignment=\"Right\" Orientation=")}<Border Height=\"1\" Margin=\"4,0,9,-1\" VerticalAlignment=\"Bottom\" Grid.ColumnSpan=\"2\" Background=\"${if dark { "#2B838383" } else { "#20808080" }}\"/></Grid>".replace("FontSize=\"12\" TextTrimming=\"CharacterEllipsis\" Margin=\"72,4", "FontSize=\"15\" TextTrimming=\"CharacterEllipsis\" Margin=\"72,4")

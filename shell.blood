@@ -53,6 +53,14 @@ pub struct Entry {
 
 priv fn key(pid: u32) -> u64 needs { std.Unsafe, winda.sys.Api } {
     let k = winda.sys.Api.calloc(1, 24)
+    if pid >= ANY_COL {
+        // Any other property: the number is that of an atom, whose text is the key.
+        let b = winda.sys.Api.calloc(80, 2)
+        let _ = winda.sys.Api.atom_text(pid - ANY_COL, b, 80)
+        let _ = winda.sys.Api.property_key(b, k)
+        winda.sys.Api.free(b)
+        return k
+    }
     // Numbers from 1000 are document properties, 2000 is the size of a picture, 3000 is what a program says about itself, 4000 is where a deleted item came from, 5000 is about files in a ZIP.
     let g = winda.sys.guid(if pid >= 5000 { "e88dcce0-b7b3-11d1-a9f0-00aa0060fa31" } else if pid >= 4000 { "9b174b33-40ff-11d2-a27e-00c04fc30871" } else if pid >= 3000 { "0cef7d53-fa64-11d1-a203-0000f81fedee" } else if pid >= 2000 { "6444048f-4c8b-11d1-8b70-080036b11a03" } else if pid >= 1000 { "f29f85e0-4ff9-1068-ab91-08002b27b3d9" } else { "b725f130-47ef-101a-a5f1-02608c9eebac" })
     winda.sys.w64(k, winda.sys.r64(g))
@@ -62,10 +70,15 @@ priv fn key(pid: u32) -> u64 needs { std.Unsafe, winda.sys.Api } {
     k
 }
 
-/// The columns a saved view can name. Others are left out.
+/// Columns without a number of their own start here.
+pub const ANY_COL: u32 = 0x10000
+/// How many columns a row has cells for.
+pub const MOST_COLS: u64 = 11
+
+/// The columns that have a number of their own.
 const KNOWN_COLS: [u32; 17] = [COL_NAME, COL_SIZE, COL_TYPE, COL_DATE, COL_ACCESSED, COL_CREATED, COL_TITLE, COL_AUTHORS, COL_TAGS, COL_DIMENSIONS, COL_ABOUT, COL_VERSION, COL_FROM, COL_DELETED, COL_LOCKED, COL_RATIO, COL_PACKED]
 
-/// The column behind a PROPERTYKEY, or 0.
+/// The column behind a PROPERTYKEY.
 priv fn col_at(p: u64) -> u32 needs { std.Unsafe, winda.sys.Api } {
     for c in KNOWN_COLS {
         let k = key(c)
@@ -73,7 +86,338 @@ priv fn col_at(p: u64) -> u32 needs { std.Unsafe, winda.sys.Api } {
         winda.sys.Api.free(k)
         if same { return c }
     }
+    if winda.sys.r64(p) == 0 { return 0 }
+    let b = winda.sys.Api.calloc(80, 2)
+    let id: u32 = if winda.sys.Api.property_text(p, b, 80) < 0 { 0 } else { ANY_COL + winda.sys.Api.atom_add(b).to_u32() }
+    winda.sys.Api.free(b)
+    id
+}
+
+/// What Windows says about a property: its name, whether it stands at the right, and how wide its column starts.
+pub fn about_col(id: u32) -> (str, bool, f64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let k = key(id)
+    let g = winda.sys.guid("6f79d558-3e96-4549-a1d1-7d75d2288814")
+    let cell = winda.sys.Api.calloc(1, 8)
+    defer winda.sys.Api.free(cell)
+    let hr = winda.sys.Api.property_about(k, g, cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(k)
+    if hr < 0 { return ("", false, 160.0) }
+    let d = winda.sys.r64(cell)
+    winda.sys.w64(cell, 0)
+    let name = if winda.sys.Com.c2(winda.sys.slot(d, 6), d, cell) < 0 { "" } else { winda.sys.text_owned(winda.sys.r64(cell)) }
+    winda.sys.w64(cell, 0)
+    let _ = winda.sys.Com.c2(winda.sys.slot(d, 9), d, cell)
+    let right = winda.sys.r32(cell) & 2 != 0
+    winda.sys.w64(cell, 0)
+    let _ = winda.sys.Com.c2(winda.sys.slot(d, 10), d, cell)
+    let w = winda.sys.r32(cell).to_f64() * 8.0
+    winda.sys.release(d)
+    (name, right, if w == 0.0 { 160.0 } else { w })
+}
+
+/// Every column a folder offers, with its name.
+pub fn all_cols(folder: u64) -> Vec<(u32, str)> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let out: Vec<(u32, str)> = []
+    let f = bind(folder, BY_FOLDER, "93f2f68c-1d1b-11d3-a30e-00c04f79abd1") ?? 0
+    if f == 0 { return out }
+    let k = winda.sys.Api.calloc(1, 24)
+    let d = winda.sys.Api.calloc(1, 600)
+    for i in 0..2000u64 {
+        // GetDetailsOf, GetDefaultColumnState, MapColumnToSCID
+        if winda.sys.Com.c4(winda.sys.slot(f, 18), f, 0, i, d) < 0 { break }
+        winda.sys.w64(k, 0)
+        if winda.sys.Com.c3(winda.sys.slot(f, 16), f, i, k) < 0 { break }
+        // SHCOLSTATE_HIDDEN
+        let hidden = winda.sys.r32(k) & 0x100 != 0
+        if winda.sys.Com.c3(winda.sys.slot(f, 19), f, i, k) < 0 { continue }
+        let id = col_at(k)
+        // STRRET_WSTR
+        let name = if winda.sys.r32(d + 8) == 0 { winda.sys.text_owned(winda.sys.r64(d + 16)) } else { about_col(id).0 }
+        if hidden || name == "" || id == 0 || out.any({ x => x.0 == id }) { continue }
+        out.push((id, name))
+    }
+    winda.sys.Api.free(d)
+    winda.sys.Api.free(k)
+    winda.sys.release(f)
+    out
+}
+
+/// A line of the dialog that picks columns.
+pub struct ColChoice { pub id: u32, pub name: str, pub w: u32, pub on: bool }
+
+/// Shows File Explorer's own dialog for picking columns, whose template is in shell32. Returns the picked ones in
+/// their order, or nothing when it was cancelled.
+pub fn choose_cols(choices: Vec<ColChoice>, hwnd: u64, proc: u64) -> Vec<(u32, u32)> needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    // A head of 64 bytes: the count, the theme, a brush, whether it is filled. Then 32 for each line: number, width, whether it is on, name.
+    let n = choices.len()
+    let b = winda.sys.Api.calloc(n + 2, 32)
+    winda.sys.w64(b, n)
+    let dark = dark_apps()
+    if dark { winda.sys.w64(b + 8, 1); winda.sys.w64(b + 16, winda.sys.Api.brush_new(0x202020)); winda.sys.w64(b + 48, winda.sys.Api.brush_new(0x191919)) }
+    for i in 0..n {
+        let p = b + 64 + i * 32
+        winda.sys.w32(p, choices[i].id)
+        winda.sys.w32(p + 4, choices[i].w)
+        winda.sys.w32(p + 8, if choices[i].on { 1 } else { 0 })
+        winda.sys.w64(p + 16, winda.sys.wide(choices[i].name))
+    }
+    let order = winda.sys.Api.calloc(n + 1, 8)
+    winda.sys.w64(b + 32, order)
+    let file = winda.sys.wide("shell32.dll")
+    let dll = winda.sys.Api.load_library(file, 0, 0x800)
+    winda.sys.Api.free(file)
+    // The manifest in shell32 asks for the themed controls. ACTCTX_FLAG_RESOURCE_NAME_VALID and HMODULE_VALID.
+    let info = winda.sys.Api.calloc(1, 64)
+    winda.sys.w32(info, 56)
+    winda.sys.w32(info + 4, 0x88)
+    winda.sys.w64(info + 32, 124)
+    winda.sys.w64(info + 48, dll)
+    let context = winda.sys.Api.context_new(info)
+    let on = context != 0xFFFFFFFFFFFFFFFF && winda.sys.Api.context_on(context, info + 56) != 0
+    let done = winda.sys.Api.dialog_run(dll, 1096, hwnd, proc, b)
+    if on { let _ = winda.sys.Api.context_off(0, winda.sys.r64(info + 56)) }
+    if context != 0xFFFFFFFFFFFFFFFF { winda.sys.Api.context_free(context) }
+    winda.sys.Api.free(info)
+    let out: Vec<(u32, u32)> = []
+    for i in 0..n {
+        let p = winda.sys.r64(order + i * 8)
+        if done == 1 && p != 0 && winda.sys.r32(p + 8) != 0 { out.push((winda.sys.r32(p), winda.sys.r32(p + 4))) }
+        winda.sys.Api.free(winda.sys.r64(b + 64 + i * 32 + 16))
+    }
+    for at in [16u64, 48] { if winda.sys.r64(b + at) != 0 { let _ = winda.sys.Api.gdi_free(winda.sys.r64(b + at)) } }
+    winda.sys.Api.free(order)
+    winda.sys.Api.free(b)
+    out
+}
+
+const LIST_ID: i32 = 1001
+const WIDTH_ID: i32 = 1005
+
+/// Sends a message to the list of the dialog.
+priv fn ask(list: u64, msg: u32, w: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let c = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Api.send(list, msg, w, l, 0, 5000, c)
+    let r = winda.sys.r64(c)
+    winda.sys.Api.free(c)
+    r
+}
+
+/// The selected line, or -1 as a number.
+priv fn dialog_at(list: u64) -> u64 needs { std.Unsafe, winda.sys.Api } { ask(list, 0x100C, 0xFFFFFFFFFFFFFFFF, 2) & 0xFFFFFFFF }
+
+/// The record behind a line.
+priv fn line_at(list: u64, i: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let it = winda.sys.Api.calloc(1, 96)
+    winda.sys.w32(it, 4)
+    winda.sys.w32(it + 4, i.to_u32())
+    let _ = ask(list, 0x104B, 0, it)
+    let p = winda.sys.r64(it + 40)
+    winda.sys.Api.free(it)
+    p
+}
+
+priv fn put_line(list: u64, i: u64, p: u64) needs { std.Unsafe, winda.sys.Api } {
+    let it = winda.sys.Api.calloc(1, 96)
+    winda.sys.w32(it, 5)
+    winda.sys.w32(it + 4, i.to_u32())
+    winda.sys.w64(it + 24, winda.sys.r64(p + 16))
+    winda.sys.w64(it + 40, p)
+    let _ = ask(list, 0x104D, 0, it)
+    winda.sys.Api.free(it)
+    line_state(list, i, if winda.sys.r32(p + 8) != 0 { 0x2000 } else { 0x1000 }, 0xF000)
+}
+
+priv fn line_state(list: u64, i: u64, state: u32, mask: u32) needs { std.Unsafe, winda.sys.Api } {
+    let it = winda.sys.Api.calloc(1, 96)
+    winda.sys.w32(it + 12, state)
+    winda.sys.w32(it + 16, mask)
+    let _ = ask(list, 0x102B, i, it)
+    winda.sys.Api.free(it)
+}
+
+/// Sets the buttons and the width for the selected line.
+priv fn dialog_show(hwnd: u64, list: u64) needs { std.Unsafe, winda.sys.Api } {
+    let i = dialog_at(list)
+    if i == 0xFFFFFFFF { return }
+    let p = line_at(list, i)
+    let on = winda.sys.r32(p + 8) != 0
+    let name = winda.sys.r32(p) == COL_NAME
+    for x in [(1003i32, i > 0), (1004i32, true), (1006i32, !on), (1007i32, on && !name)] {
+        let _ = winda.sys.Api.window_able(winda.sys.Api.dialog_item(hwnd, x.0), if x.1 { 1 } else { 0 })
+    }
+    let _ = winda.sys.Api.dialog_put(hwnd, WIDTH_ID, winda.sys.r32(p + 4), 0)
+}
+
+/// Answers the messages of the dialog that picks columns.
+pub fn cols_message(hwnd: u64, msg: u32, w: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let list = winda.sys.Api.dialog_item(hwnd, LIST_ID)
+    if msg == 0x110 {
+        let _ = winda.sys.Api.window_keep(hwnd, 16, l)
+        if winda.sys.r64(l + 8) != 0 { dark_dialog(hwnd, list) }
+        // LVS_EX_CHECKBOXES, then one column as wide as the list.
+        let _ = ask(list, 0x1036, 4, 4)
+        let c = winda.sys.Api.calloc(1, 64)
+        let _ = ask(list, 0x1061, 0, c)
+        winda.sys.Api.free(c)
+        for i in 0..winda.sys.r64(l) { put_line(list, i, l + 64 + i * 32) }
+        let _ = ask(list, 0x101E, 0, 212)
+        winda.sys.w64(l + 24, 1)
+        line_state(list, 0, 3, 3)
+        dialog_show(hwnd, list)
+        return 1
+    }
+    let b = winda.sys.Api.window_data(hwnd, 16)
+    if b == 0 { return 0 }
+    // WM_CTLCOLOREDIT, LISTBOX, BTN, DLG and STATIC
+    if msg >= 0x133 && msg <= 0x138 && winda.sys.r64(b + 16) != 0 {
+        let _ = winda.sys.Api.dc_ink(w, 0xFFFFFF)
+        // The box of the width is darker.
+        if msg == 0x133 { let _ = winda.sys.Api.dc_paper(w, 0x191919); return winda.sys.r64(b + 48) }
+        let _ = winda.sys.Api.dc_paper(w, 0x202020)
+        return winda.sys.r64(b + 16)
+    }
+    // WM_ERASEBKGND
+    if msg == 0x14 && winda.sys.r64(b + 16) != 0 {
+        paint(w, 0, 0, 4000, 4000, 0x202020)
+        // Where the template has the divider.
+        let area = winda.sys.Api.calloc(1, 16)
+        winda.sys.w32(area, 7)
+        winda.sys.w32(area + 4, 229)
+        winda.sys.w32(area + 8, 231)
+        let _ = winda.sys.Api.dialog_units(hwnd, area)
+        let x = winda.sys.r32(area)
+        let y = winda.sys.r32(area + 4)
+        let right = winda.sys.r32(area + 8) - 1
+        winda.sys.Api.free(area)
+        paint(w, x, y, right, y + 1, 0x404040)
+        paint(w, x, y + 1, right, y + 2, 0x191919)
+        return 1
+    }
+    if winda.sys.r64(b + 24) == 0 { return 0 }
+    if msg == 0x4E && winda.sys.r64(l + 8) == LIST_ID.to_i64().to_u64() {
+        let code = winda.sys.r32(l + 16)
+        let i = winda.sys.r32(l + 24).to_u64()
+        let new = winda.sys.r32(l + 32)
+        // NM_CUSTOMDRAW: each line is drawn here, and at the end the line that the theme puts after the column.
+        if code == 0xFFFFFFF4 && winda.sys.r64(b + 8) != 0 {
+            let stage = winda.sys.r32(l + 24)
+            if stage == 0x10001 { draw_line(list, l) }
+            if stage == 2 { paint(winda.sys.r64(l + 32), 208, 0, 213, 400, 0x191919) }
+            let _ = winda.sys.Api.window_keep(hwnd, 0, if stage == 1 { 0x30 } else if stage == 0x10001 { 4 } else { 0 })
+            return 1
+        }
+        // LVN_ITEMCHANGING: the name cannot be hidden.
+        if code == 0xFFFFFF9C && new & 0xF000 == 0x1000 && winda.sys.r32(l + 36) & 0xF000 == 0x2000 && winda.sys.r32(line_at(list, i)) == COL_NAME {
+            let _ = winda.sys.Api.window_keep(hwnd, 0, 1)
+            return 1
+        }
+        // LVN_ITEMCHANGED
+        if code == 0xFFFFFF9B {
+            if new & 0xF000 != winda.sys.r32(l + 36) & 0xF000 && new & 0xF000 != 0 { winda.sys.w32(line_at(list, i) + 8, if new & 0xF000 == 0x2000 { 1 } else { 0 }) }
+            dialog_show(hwnd, list)
+        }
+        return 0
+    }
+    if msg != 0x111 { return 0 }
+    let id = w & 0xFFFF
+    let i = dialog_at(list)
+    if id == 1005 && w >> 16 == 0x300 && i != 0xFFFFFFFF { winda.sys.w32(line_at(list, i) + 4, winda.sys.Api.dialog_get(hwnd, WIDTH_ID, 0, 0)); return 1 }
+    if (id == 1003 || id == 1004) && i != 0xFFFFFFFF {
+        let n = ask(list, 0x1004, 0, 0)
+        if (id == 1003 && i == 0) || (id == 1004 && i + 1 >= n) { return 1 }
+        let to = if id == 1003 { i - 1 } else { i + 1 }
+        let p = line_at(list, i)
+        winda.sys.w64(b + 24, 0)
+        let _ = ask(list, 0x1008, i, 0)
+        put_line(list, to, p)
+        winda.sys.w64(b + 24, 1)
+        line_state(list, to, 3, 3)
+        let _ = ask(list, 0x1013, to, 0)
+        return 1
+    }
+    if (id == 1006 || id == 1007) && i != 0xFFFFFFFF { line_state(list, i, if id == 1006 { 0x2000 } else { 0x1000 }, 0xF000); return 1 }
+    if id == 1 { for x in 0..winda.sys.r64(b) { winda.sys.w64(winda.sys.r64(b + 32) + x * 8, line_at(list, x)) } }
+    if id == 1 || id == 2 { let _ = winda.sys.Api.dialog_end(hwnd, if id == 1 { 1 } else { 0 }); return 1 }
     0
+}
+
+// The check boxes of File Explorer's dark dialog, 13 pixels a row: empty and checked. A letter is one of the colours.
+const BOXES: [str; 2] = ["abcccccccccbadefffffffffedgfffffffffffggfffffffffffggfffffffffffggfffffffffffggfffffffffffggfffffffffffggfffffffffffggfffffffffffggfffffffffffgdefffffffffedabcccccccccba", "hiiiiiiiiiiihjiiiiiiiiiiijkiiiiiiiiiiikkiiiiiiiilmikkiiiiiiilnoikkiopiiilnoiikkiqrsilnoiiikkiiqrtnoiiiikkiiiqnoiiiiikkiiiiiiiiiiikkiiiiiiiiiiikjiiiiiiiiiiijhiiiiiiiiiiih"]
+const BOX_COLORS: [u32; 20] = [0x282828, 0x727272, 0x515151, 0x3D3D3D, 0x1B1B1B, 0x202020, 0x424242, 0x5A390B, 0xF89100, 0xC77603, 0xCB7703, 0x965C0B, 0x754A0F, 0x2B2217, 0xC57506, 0xEA8902, 0x7E4F0E, 0x3C2C15, 0xDF8303, 0x744A0F]
+
+/// Fills an area with one colour.
+priv fn paint(dc: u64, x: u32, y: u32, right: u32, bottom: u32, color: u32) needs { std.Unsafe, winda.sys.Api } {
+    let area = winda.sys.Api.calloc(1, 16)
+    winda.sys.w32(area, x)
+    winda.sys.w32(area + 4, y)
+    winda.sys.w32(area + 8, right)
+    winda.sys.w32(area + 12, bottom)
+    let brush = winda.sys.Api.brush_new(color)
+    let _ = winda.sys.Api.dc_fill(dc, area, brush)
+    let _ = winda.sys.Api.gdi_free(brush)
+    winda.sys.Api.free(area)
+}
+
+/// Draws one line of the dark list. The theme would frame the selected line, and its check boxes are the light ones.
+priv fn draw_line(list: u64, info: u64) needs { std.Unsafe, winda.sys.Api } {
+    let dc = winda.sys.r64(info + 32)
+    let i = winda.sys.r64(info + 56)
+    let area = winda.sys.Api.calloc(2, 8)
+    // LVM_GETITEMRECT, LVIR_BOUNDS
+    if ask(list, 0x100E, i, area) == 0 { winda.sys.Api.free(area); return }
+    let y = winda.sys.r32(area + 4)
+    let bottom = winda.sys.r32(area + 12)
+    let p = line_at(list, i)
+    paint(dc, 0, y, 400, bottom, 0x191919)
+    let text = winda.sys.r64(p + 16)
+    let n = winda.sys.Api.wide_len(text)
+    let _ = winda.sys.Api.text_size(dc, text, n, area)
+    let on = dialog_at(list) == i
+    if on { paint(dc, 20, y, 28 + winda.sys.r32(area), bottom, 0xD77800) }
+    let _ = winda.sys.Api.dc_ink(dc, 0xFFFFFF)
+    let _ = winda.sys.Api.dc_paper(dc, if on { 0xD77800 } else { 0x191919 })
+    let _ = winda.sys.Api.dc_text(dc, 22, top_of(y) + 2, text, n)
+    let box = BOXES[if winda.sys.r32(p + 8) != 0 { 1 } else { 0 }]
+    for d in 0..169u64 {
+        let _ = winda.sys.Api.dc_dot(dc, 4 + (d % 13).to_i32(), top_of(y) + 2 + (d / 13).to_i32(), BOX_COLORS[box.byte(d).to_u64() - 97])
+    }
+    winda.sys.Api.free(area)
+}
+
+/// A coordinate that may be above the list, as a signed number.
+priv fn top_of(y: u32) -> i32 { if y >= 0x80000000 { 0 - (0xFFFFFFFF - y).to_i32() - 1 } else { y.to_i32() } }
+
+/// Gives the dialog and its controls the dark theme.
+priv fn dark_dialog(hwnd: u64, list: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w32(c, 1)
+    // DWMWA_USE_IMMERSIVE_DARK_MODE
+    let _ = winda.sys.Api.window_look(hwnd, 20, c, 4)
+    winda.sys.Api.free(c)
+    let name = winda.sys.wide("uxtheme.dll")
+    let dll = winda.sys.Api.load_library(name, 0, 0x800)
+    winda.sys.Api.free(name)
+    // AllowDarkModeForWindow
+    let allow = winda.sys.Api.get_proc_at(dll, 133)
+    let plain = winda.sys.wide("DarkMode_Explorer")
+    let field = winda.sys.wide("DarkMode_CFD")
+    let lines = winda.sys.wide("DarkMode_Explorer")
+    // GW_CHILD, then GW_HWNDNEXT
+    let x = winda.sys.Api.window_next(hwnd, 5)
+    while x != 0 {
+        if allow != 0 { let _ = winda.sys.Com.c2(allow, x, 1) }
+        let _ = winda.sys.Api.window_theme(x, if x == list { lines } else if x == winda.sys.Api.dialog_item(hwnd, WIDTH_ID) { field } else { plain }, 0)
+        // The divider is a white etched line. It is hidden, and the background draws a dark one.
+        if winda.sys.Api.window_data(x, -16) & 0x1F == 0x10 { let _ = winda.sys.Api.window_place(x, 0, 0, 0, 0, 0, 0x97) }
+        x = winda.sys.Api.window_next(x, 2)
+    }
+    winda.sys.Api.free(lines)
+    winda.sys.Api.free(field)
+    winda.sys.Api.free(plain)
+    let _ = ask(list, 0x1001, 0, 0x191919)
+    let _ = ask(list, 0x1026, 0, 0x191919)
+    let _ = ask(list, 0x1024, 0, 0xFFFFFF)
 }
 
 /// The view that File Explorer saved for a folder. `mode` is a FOLDERLOGICALVIEWMODE: 1 details, 2 tiles, 3 icons, 4 list, 5 content.
@@ -123,8 +467,8 @@ pub fn save_view(folder: u64, v: SavedView) needs { std.Unsafe, winda.sys.Api, w
         winda.sys.Api.free(b)
     }
     let c = bag_bytes(bag, "ColInfo")
-    if winda.sys.r32(c + 16) == 0xFDDFDFFD && winda.sys.r32(c + 36) == 24 {
-        // File Explorer may show more columns here, so only the widths change.
+    if winda.sys.r32(c + 16) == 0xFDDFDFFD && winda.sys.r32(c + 36) == 24 && winda.sys.r32(c + 32) > MOST_COLS.to_u32() {
+        // File Explorer shows more columns here than fit, so only the widths change.
         for i in 0..std.num.min(winda.sys.r32(c + 32).to_u64(), 80) {
             let id = col_at(c + 40 + i * 24)
             for x in v.cols { if x.0 == id { winda.sys.w32(c + 60 + i * 24, x.1) } }

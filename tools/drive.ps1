@@ -17,6 +17,7 @@ public static class D {
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern bool EnumWindows(P p, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, P p, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
@@ -84,6 +85,9 @@ try {
         drops { [D]::Drops($h) }
         wins { [D]::Tops($p.Id) | % { "win $_ $([D]::Cls($_))" } }
         tree { Find-All | ? { $_.Current.Name -like "*$arg*" } | % { $c = $_.Current; "  $($c.ControlType.ProgrammaticName) '$($c.Name)' #$($c.AutomationId) $($c.BoundingRectangle)" } }
+        dialog { $r = Get-Pic ([D]::Named('#32770')); "dialog at $($r[1].L),$($r[1].T) to $($r[1].Ri),$($r[1].B)"; $r[0].Save($arg) }
+        dkey { $l = [D]::GetDlgItem([D]::Named('#32770'), 1001); [void][D]::PostMessage($l, 0x100, [IntPtr][int]$arg, [IntPtr]1); Start-Sleep -Milliseconds 60; [void][D]::PostMessage($l, 0x101, [IntPtr][int]$arg, [IntPtr]1) }
+        press { $n, $c = $arg -split ','; [void][D]::PostMessage([D]::Named('#32770'), 0x111, [IntPtr][int]$n, [D]::GetDlgItem([D]::Named('#32770'), [int]$n)) }
         shot { $b = New-Object Drawing.Bitmap 1200, 760; $g = [Drawing.Graphics]::FromImage($b); $l = [D]::Tops($p.Id); $l.Reverse(); foreach ($w in $l) { $r = Get-Pic $w; $g.DrawImage($r[0], $r[1].L, $r[1].T) }; $g.Dispose(); $b.Save($arg) }
         default { throw 'unknown step' }
       }
