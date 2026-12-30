@@ -24,15 +24,14 @@ These can't be fixed with the parts that WinUI offers:
 These are open:
 
 - While the scroll bar of the list view is dragged, the columns move smoothly and settle on a whole one when it is let go. File Explorer moves by whole columns during the drag too.
-- The scroll bar of a long filter menu shows only while the pointer is on it.
 - The extraction wizard is light in the dark theme. It is dark in a File Explorer that StartAllBack changes.
 - The icons of the "..." menu are 1 pixel higher.
-- In the light theme the classic menu has a flat background and darker arrows. File Explorer's lets a little of the window behind it through.
 - At 150% scaling the rows of the Details view are 2 physical pixels higher than in File Explorer, because it rounds the height of the column header up.
 
 These are not compared yet:
 
 - The shadow under a picture in the preview pane in the light theme. It matches in the dark theme.
+- The light classic menu over a real window, and its row under the pointer. The menu was matched on a desktop with nothing behind it.
 - Check boxes on the Home page
 - Display scaling other than 100% and 150%
 - What "Restore all items" and "Empty Recycle Bin" ask before they start. winda passes both to Windows' shell.
