@@ -31,6 +31,8 @@ pub shareable extern service Api {
     fn window_data(hwnd: u64, at: i32) -> u64 = "GetWindowLongPtrW"
     fn window_keep(hwnd: u64, at: i32, v: u64) -> u64 = "SetWindowLongPtrW"
     fn window_theme(hwnd: u64, app: u64, ids: u64) -> i32 = "SetWindowTheme"
+    fn class_get(hwnd: u64, what: i32) -> u64 = "GetClassLongPtrW"
+    fn class_set(hwnd: u64, what: i32, v: u64) -> u64 = "SetClassLongPtrW"
     fn window_look(hwnd: u64, what: u32, v: u64, n: u32) -> i32 = "DwmSetWindowAttribute"
     fn brush_new(color: u32) -> u64 = "CreateSolidBrush"
     fn dc_ink(dc: u64, color: u32) -> u32 = "SetTextColor"

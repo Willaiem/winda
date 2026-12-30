@@ -233,10 +233,11 @@ priv fn run_event(state: u64, ev: u64, arg: u64, sender: u64, args: u64) -> i32 
     let items: Vec<u64> = if s.classic == 1 { winda.app.menu_items(s) } else { [] }
     let extra = if s.classic == 1 { winda.app.menu_extra(mut s) } else { [] }
     let menu_at = s.menu_at
-    if s.classic == 1 { s.classic = 0; s.menu_at = 0 }
+    let more = s.menu_more
+    if s.classic == 1 { s.classic = 0; s.menu_at = 0; s.menu_more = false }
     std.hot.box_put(state, move s)
     if items.len() > 0 {
-        let pick = winda.shell.classic_menu(items[0], items.slice(1, items.len()), extra, winda.app.RENAME, hwnd, Callbacks.menu().raw(), menu_at) ?? 0
+        let pick = winda.shell.classic_menu(items[0], items.slice(1, items.len()), extra, winda.app.RENAME, hwnd, Callbacks.menu().raw(), menu_at, more) ?? 0
         for i in items { winda.sys.release(i) }
         return if pick != 0 { run_event(state, winda.app.EV_ACT, pick, 0, 0) } else { run_event(state, winda.app.EV_DROPPED, 0, 0, 0) }
     }

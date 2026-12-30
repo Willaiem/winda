@@ -46,6 +46,7 @@ pub fn open(menu: u64, hwnd: u64, dark: bool) -> u64 needs { std.Unsafe, winda.s
     let dpi = std.num.max(winda.sys.Api.window_dpi(hwnd), 96)
     winda.sys.w64(c, menu)
     winda.sys.w32(c + 52, if dark { 1 } else { 0 })
+    if !dark { soft_shadow() }
     let class = winda.sys.wide(if dark { "DarkMode_ImmersiveStart::Menu" } else { "ImmersiveStart::Menu" })
     winda.sys.w64(c + 16, winda.sys.Api.theme_open(0, class, dpi))
     winda.sys.Api.free(class)
@@ -307,6 +308,19 @@ priv fn write(c: u64, dc: u64, gray: bool, font: u64, s: u64, how: u32, x: i32, 
     let _ = winda.sys.Api.gdi_free(bmp)
 }
 
+/// Turns off the hard shadow that menus of this program have by default, since Windows adds a soft one to the rounded light menu.
+priv fn soft_shadow() needs { std.Unsafe, winda.sys.Api } {
+    let class = winda.sys.wide("#32768")
+    // WS_POPUP
+    let w = winda.sys.Api.window_new(0, class, 0, 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0)
+    winda.sys.Api.free(class)
+    if w == 0 { return }
+    // GCL_STYLE and CS_DROPSHADOW
+    let style = winda.sys.Api.class_get(w, -26)
+    if style & 0x20000 != 0 { let _ = winda.sys.Api.class_set(w, -26, style - 0x20000) }
+    let _ = winda.sys.Api.window_free(w)
+}
+
 /// Gives the edge around the rows their color. A dark menu gets a line around it too, since its theme has a much brighter one.
 priv fn frame(dc: u64, back: u64, side: i32, dark: bool) needs { std.Unsafe, winda.sys.Api } {
     let hwnd = winda.sys.Api.window_of(dc)
@@ -318,7 +332,17 @@ priv fn frame(dc: u64, back: u64, side: i32, dark: bool) needs { std.Unsafe, win
     let on = winda.sys.Api.window_dc(hwnd)
     for e in [(1i32, 1i32, w - 1, side), (1, h - side, w - 1, h - 1), (1, 1, side, h - 1), (w - side, 1, w - 1, h - 1)] { box_at(b, e.0, e.1, e.2, e.3); let _ = winda.sys.Api.dc_fill(on, b, back) }
     let brush = winda.sys.Api.brush_new(0x4B4B4B)
-    if !dark { let _ = winda.sys.Api.gdi_free(brush); let _ = winda.sys.Api.dc_free(hwnd, on); winda.sys.Api.free(b); return }
+    if !dark {
+        // Windows rounds the light menu, draws its thin line and shades it softly.
+        winda.sys.w32(b, 3)
+        let _ = winda.sys.Api.window_look(hwnd, 33, b, 4)
+        winda.sys.w32(b, 0xD9D9D9)
+        let _ = winda.sys.Api.window_look(hwnd, 34, b, 4)
+        let _ = winda.sys.Api.gdi_free(brush)
+        let _ = winda.sys.Api.dc_free(hwnd, on)
+        winda.sys.Api.free(b)
+        return
+    }
     for e in [(0i32, 0i32, w, 1i32), (0, h - 1, w, h), (0, 0, 1, h), (w - 1, 0, w, h)] { box_at(b, e.0, e.1, e.2, e.3); let _ = winda.sys.Api.dc_fill(on, b, brush) }
     // The corner: column, row and shade
     for q in [(0i32, 0i32, 0x2Eu32), (1, 0, 0x30), (2, 0, 0x3E), (3, 0, 0x47), (1, 1, 0x47), (2, 1, 0x42), (3, 1, 0x34)] {

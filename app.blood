@@ -350,6 +350,8 @@ pub struct State {
     /// The column whose title was right-clicked, counted from 1, and whether its menu opens next.
     title_on: u64 = 0
     pub title_next: bool = false
+    /// Whether Shift was held when the classic menu was asked for. It shows more entries then.
+    pub menu_more: bool = false
     /// Whether the dialog that picks columns opens next, and what Windows says about its columns.
     pub cols_next: bool = false
     col_facts: Map<u32, (str, bool, f64)> = Map.new()
@@ -1430,7 +1432,7 @@ priv fn group_by(mut s: State, col: u32) needs { std.Unsafe, Os } {
 priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } {
     let r = winda.ui.get(container, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
     if r == 0 { return }
-    if s.dark && !s.lit_shown { shade(s, container) }
+    if !s.lit_shown { shade(s, container) }
     let item = s.items[n].item
     let img = winda.ui.child(r, 0)
     let name = winda.ui.child(r, 1)
@@ -2031,8 +2033,9 @@ priv fn sift_draw(mut s: State, fresh: bool) needs { std.Unsafe, Os } {
     let over = p.1 + 25.0 + lines.to_f64() * 21.0 + 6.0 > high
     let wide = std.num.min(widest(s.sift_names) + 135.0, 264.0)
     let ticks = [s.sifts.any({ f => f.col == c.id && f.name == n }) for n in s.sift_names]
-    let left: u64 = if s.sift_col == 0 { 17 } else { 6 }
-    let m = winda.ui.load(winda.view.sift_menu(title(s, c.id), c.w, left, s.sift_names, ticks, if fresh { s.sift_at } else { HEAD }, wide, lines, over, s.dark)) ?? 0
+    let left: u64 = if s.sift_col > 0 { 6 } else { (if s.boxes { 34u64 } else { 17u64 }) + (if s.compact { 0u64 } else { 13u64 }) }
+    let box_at: u64 = if s.sift_col > 0 || !s.boxes { 0 } else if s.compact { 11 } else { 24 }
+    let m = winda.ui.load(winda.view.sift_menu(title(s, c.id), c.w, left, box_at, s.sift_names, ticks, if fresh { s.sift_at } else { HEAD }, wide, lines, over, s.dark)) ?? 0
     if m == 0 { return }
     let head = winda.ui.child(m, 0)
     margins(head, p.0, p.1, 0.0)
@@ -3021,6 +3024,7 @@ priv fn context(mut s: State, args: u64) needs { std.Unsafe, Os } {
     if winda.shell.old_menus() {
         // The menu takes a while to build, and the pointer may move on until then.
         s.menu_at = if args == 0 { on_screen(s, key_point(s)) } else { pointer_at() }
+        s.menu_more = down(16)
         s.classic = 2
         return
     }
@@ -3172,7 +3176,7 @@ priv fn key_point(s: State) -> u64 needs { std.Unsafe, Os } {
             if !found && sel.contains(c.item) && c.y >= 0.0 {
                 found = true
                 let icons = mode(s) < SMALL
-                x = c.x + (if icons { c.w / 2.0 } else { 13.0 })
+                x = c.x + (if icons { c.w / 2.0 } else { 13.0 }) + (if s.boxes && !icons { 15.0 } else { 0.0 })
                 y = c.y + (if icons { tile_px(mode(s)) / 2.0 + 2.0 } else { std.num.min(c.h / 2.0 + (if mode(s) == DETAILS { 2.5 } else { 1.5 }), 28.0) })
             }
             winda.sys.release(c.el)
@@ -3338,13 +3342,16 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
         83 => verb(s, "openas")
         84 => verb(s, "copyaspath")
         85 => { verb(s, "pintohome"); fill_nav(mut s); mark_nav(s) }
-        86 => { s.classic = 6 }
+        86 => { if shift_down_f10() { s.menu_at = on_screen(s, key_point(s)) }; s.menu_more = down(16); s.classic = 6 }
         87 => add_tab(mut s, HOME.clone())
         88 => close_tab(mut s, s.cur)
         89 => edit_address(mut s)
         _ => {}
     }
 }
+
+/// Whether the menu was asked for with Shift+F10 and not with the mouse.
+priv fn shift_down_f10() -> bool needs { std.Unsafe, Os } { down(121) }
 
 priv fn resort(mut s: State) needs { std.Unsafe, Os } { s.late = []; save_look(s); order(mut s); header(s); fill_list(mut s, false) }
 
@@ -3996,7 +4003,7 @@ priv fn shades(mut s: State) needs { std.Unsafe, Os } {
 }
 
 priv fn shade(s: State, container: u64) needs { std.Unsafe, Os } {
-    let b = winda.ui.load("<SolidColorBrush Color=\"${if s.lit_shown { "#3D3D3D" } else { "#303030" }}\"/>") ?? 0
+    let b = winda.ui.load("<SolidColorBrush Color=\"${if s.dark { if s.lit_shown { "#3D3D3D" } else { "#303030" } } else if s.lit_shown { "Transparent" } else { "#F1F1F1" }}\"/>") ?? 0
     let brush = winda.sys.cast(b, "2de3cb83-1329-5679-88f8-c822bc5442cb") ?? 0
     winda.ui.set(container, winda.api.CONTROL, winda.api.CONTROL_PUT_BORDER_BRUSH, brush)
     winda.sys.release(brush)
@@ -4006,7 +4013,7 @@ priv fn shade(s: State, container: u64) needs { std.Unsafe, Os } {
 priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.classic > 1 { s.classic -= 1 }
     if s.rename_at is .Some(_) { rename_fit(mut s) }
-    if s.dark && s.lit != s.lit_shown { shades(mut s) }
+    if s.lit != s.lit_shown { shades(mut s) }
     // The icon list has no scroll viewer until it was on the screen once.
     if mode(s) == LIST && s.tiles_view == 0 {
         s.tiles_view = winda.ui.inner(s.tiles)
