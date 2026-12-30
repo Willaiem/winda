@@ -2859,7 +2859,8 @@ priv fn mark_nav(s: State) needs { std.Unsafe, Os } {
     winda.ui.set(s.nav_el, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, best)
 }
 
-/// Scrolls the navigation pane to the row of the open folder. Like File Explorer, it puts a whole row at the top and leaves a row and a half below the open folder, or a row above it.
+/// Scrolls the navigation pane to the row of the open folder. Like File Explorer, it puts a whole row at the top and leaves room for one or two rows below the open folder, or a row above it.
+/// It never stops with "This PC" at the top, but goes one row further.
 priv fn nav_show(mut s: State) needs { std.Unsafe, Os } {
     if s.nav_view == 0 { s.nav_view = winda.ui.inner(s.nav_el) }
     if s.nav_view == 0 { return }
@@ -2874,7 +2875,10 @@ priv fn nav_show(mut s: State) needs { std.Unsafe, Os } {
     let top = i.to_f64() * tall
     // The pane starts 4 pixels above the list.
     let edge = if at > 0.0 { 4.0 } else { 0.0 }
-    let to = if top + tall > at + page { (((top + 2.5 * tall - page - 4.0) / tall).ceil()) * tall + 4.0 } else if top + edge < at { std.num.max(top - tall, 0.0) + (if i > 1 { 4.0 } else { 0.0 }) } else { return }
+    let fit = std.num.max(((page + 4.0) / tall).to_u64(), 3) - 2
+    let first = if i > fit { i - fit } else { 0 }
+    let first = if first < i && s.nav[first].depth == 0 && s.nav[first].place.starts_with(COMPUTER) { first + 1 } else { first }
+    let to = if top + tall > at + page { first.to_f64() * tall + 4.0 } else if top + edge < at { std.num.max(top - tall, 0.0) + (if i > 1 { 4.0 } else { 0.0 }) } else { return }
     winda.ui.scroll_to(s.nav_view, to, true)
 }
 
@@ -2900,7 +2904,7 @@ priv fn menu(s: State, xaml: str, ids: Vec<u64>, ev: u64, target: u64, first_ico
         let near = !xaml.contains(DROP)
         let anchor = el(s, "Anchor")
         let at = place_in(s, target, s.root)
-        winda.ui.width(anchor, winda.ui.get_f(target, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) + (if near { 5.0 } else { 0.0 }))
+        winda.ui.width(anchor, winda.ui.get_f(target, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) + (if near { 4.0 } else { 0.0 }))
         winda.ui.set_f(anchor, fe, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, winda.ui.get_f(target, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT) + (if near { 3.0 } else { 7.0 }))
         margins(anchor, at.0, at.1, 0.0)
         winda.ui.call(s.root, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
@@ -3095,7 +3099,7 @@ priv fn open_view(s: State) needs { std.Unsafe, Os } {
 }
 
 priv fn open_more(s: State) needs { std.Unsafe, Os } {
-    let x = "<MenuFlyout Placement=\"BottomEdgeAlignedRight\"><!--near--><MenuFlyout.MenuFlyoutPresenterStyle><Style TargetType=\"MenuFlyoutPresenter\" BasedOn=\"{StaticResource DefaultMenuFlyoutPresenterStyle}\"><Setter Property=\"Padding\" Value=\"0,3,0,4\"/></Style></MenuFlyout.MenuFlyoutPresenterStyle>"
+    let x = "<MenuFlyout Placement=\"BottomEdgeAlignedRight\"><!--near--><MenuFlyout.MenuFlyoutPresenterStyle><Style TargetType=\"MenuFlyoutPresenter\" BasedOn=\"{StaticResource DefaultMenuFlyoutPresenterStyle}\"><Setter Property=\"Padding\" Value=\"0,3,0,5\"/></Style></MenuFlyout.MenuFlyoutPresenterStyle>"
     let ids: Vec<u64> = []
     let b = bar(s)
     let bin = s.look_of == BIN
@@ -3125,7 +3129,7 @@ priv fn open_more(s: State) needs { std.Unsafe, Os } {
         }
         if p.act == SORT || p.act == VIEW || p.act == FILTER {
             let body = if p.act == SORT { sort_body(s) } else if p.act == VIEW { view_body(s) } else { filter_body(s) }
-            x.push("<MenuFlyoutSubItem Padding=\"11,4,11,5\" Text=\"$label\"${if p.act == SORT && mode(s) == HOME_PAGE { " IsEnabled=\"False\"" } else { "" }}><MenuFlyoutSubItem.Icon><ImageIcon>${icon_source(s, p.icon)}</ImageIcon></MenuFlyoutSubItem.Icon>${body.0}</MenuFlyoutSubItem>")
+            x.push("<MenuFlyoutSubItem Padding=\"11,4,11,5\" Text=\"$label\"${if p.act == SORT && mode(s) == HOME_PAGE { " IsEnabled=\"False\"" } else { "" }}><MenuFlyoutSubItem.Icon><ImageIcon>${icon_source(s, p.icon)}</ImageIcon></MenuFlyoutSubItem.Icon>${body.0.replace("Padding=\"11", "Padding=\"<!--sub-->11").replace("Item.Icon>", "Item.Icon<!--sub-->>")}</MenuFlyoutSubItem>")
             for id in body.1 { ids.push(id) }
         } else {
             let on = if p.act == PASTE { can_paste(s) } else if p.act == RENAME { one } else if p.act == SHARE { can_share(s) } else if p.act <= DELETE { some } else { true }
@@ -3144,6 +3148,9 @@ priv fn open_more(s: State) needs { std.Unsafe, Os } {
     for id in [SELECT_ALL, SELECT_NONE, INVERT, PROPERTIES, OPTIONS] { ids.push(id) }
     // Explorer builds this menu from other parts, which have more space above a line.
     x = x.replace("Padding=\"-4,4,-4,4\"", "Padding=\"-4,5,-4,3\"")
+    let gap = "<Thickness x:Key=\"MenuFlyoutItemPlaceholderThemeThickness\">26,0,0,0</Thickness>"
+    // Its icons are a little closer to the text as well. The submenus are like the ones of other menus.
+    x = x.replace("Padding=\"11,4,11,5\"", "Padding=\"8,4,8,5\" FocusVisualMargin=\"1,-2,1,-4\"").replace("<MenuFlyoutItem.Icon>", "<MenuFlyoutItem.Resources>$gap</MenuFlyoutItem.Resources><MenuFlyoutItem.Icon>").replace("<MenuFlyoutSubItem.Icon>", "<MenuFlyoutSubItem.Resources>$gap</MenuFlyoutSubItem.Resources><MenuFlyoutSubItem.Icon>").replace("<!--sub-->", "")
     menu(s, with_tips(s, x), ids, EV_ACT, el(s, "More"))
 }
 
