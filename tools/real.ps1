@@ -42,7 +42,7 @@ try {
         $before = [M]::Cabinets(); Start-Process explorer.exe -ArgumentList $Folder
         for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100; foreach ($w in [M]::Cabinets()) { if (-not $before.Contains($w)) { $h = $w } } }
     } else {
-        $p = Start-Process (Join-Path $PSScriptRoot "..\build\$Exe") -ArgumentList $Folder -PassThru
+        $p = Start-Process (Join-Path $PSScriptRoot "..\build\$Exe") -ArgumentList $Folder -PassThru -RedirectStandardError $env:TEMP\winda-real-err.txt
         for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100; $p.Refresh(); $h = $p.MainWindowHandle }
     }
     if ($h -eq [IntPtr]::Zero) { throw "no window of our own" }

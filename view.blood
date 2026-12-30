@@ -38,14 +38,37 @@ priv fn row_style(key: str, height: str, on: str) -> str {
     """
 }
 
-priv fn two_shades(style: str) -> str {
+priv fn focus_look(style: str, dark: bool) -> str {
     let x = style.clone()
-    for name in ["Selected", "PointerOverSelected", "PressedSelected"] {
-        x = x.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters><Setter Target=\"Shade.Opacity\" Value=\"1\"/>")
+    if dark {
+        for name in ["Selected", "PointerOverSelected", "PressedSelected"] {
+            x = x.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters><Setter Target=\"Shade.Opacity\" Value=\"1\"/><Setter Target=\"Frame.BorderBrush\" Value=\"#6C6C6C\"/>")
+        }
     }
-    x = x.replace("</VisualStateGroup></VisualStateManager.VisualStateGroups>", "</VisualStateGroup><VisualStateGroup x:Name=\"FocusStates\"><VisualState x:Name=\"Unfocused\"/><VisualState x:Name=\"Focused\"><VisualState.Setters><Setter Target=\"Shade.Background\" Value=\"Transparent\"/></VisualState.Setters></VisualState><VisualState x:Name=\"PointerFocused\"><VisualState.Setters><Setter Target=\"Shade.Background\" Value=\"Transparent\"/></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups>")
-    let round = if x.contains("CornerRadius=\"1\" Margin=\"0,1,0,-2\"") { "CornerRadius=\"1\" Margin=\"0,1,0,-2\"" } else { "CornerRadius=\"0\" Margin=\"0\"" }
-    x.replace("<ContentPresenter x:Name", "<Border x:Name=\"Shade\" $round Background=\"#3D3D3D\" Opacity=\"0\"/><ContentPresenter x:Name")
+    let on = "<VisualState.Setters><Setter Target=\"Shade.Background\" Value=\"Transparent\"/><Setter Target=\"Frame.Opacity\" Value=\"1\"/></VisualState.Setters></VisualState>"
+    x = x.replace("</VisualStateGroup></VisualStateManager.VisualStateGroups>", "</VisualStateGroup><VisualStateGroup x:Name=\"FocusStates\"><VisualState x:Name=\"Unfocused\"/><VisualState x:Name=\"Focused\">$on<VisualState x:Name=\"PointerFocused\">$on</VisualStateGroup></VisualStateManager.VisualStateGroups>")
+    // The shape of the highlight, whose margin depends on the view.
+    let from = x.find("x:Name=\"Fill\" ") ?? 0
+    let to = x.find_from("/>", from) ?? from
+    let round = x[from + 14..to].clone()
+    x.replace("<ContentPresenter x:Name", "<Border x:Name=\"Shade\" $round Background=\"#3D3D3D\" Opacity=\"0\"/><Border x:Name=\"Frame\" $round BorderThickness=\"1\" BorderBrush=\"${if dark { "#626262" } else { "#33058CFF" }}\" Opacity=\"0\"/><ContentPresenter x:Name")
+}
+
+/// The square of an item check box, empty and ticked.
+priv fn box_art(names: bool, place: str, dark: bool) -> str {
+    let all = if names { "x:Name=\"Tick\" Opacity=\"0\" IsHitTestVisible=\"False\"" } else { "" }
+    let on = if names { "x:Name=\"TickOn\" " } else { "" }
+    "<Grid $all Width=\"13\" Height=\"13\" HorizontalAlignment=\"Left\" $place><Border CornerRadius=\"1\" BorderThickness=\"1\" BorderBrush=\"${if dark { "#666666" } else { "#8A8A8A" }}\" Background=\"${if dark { "#202020" } else { "#FFFFFF" }}\"/><Grid ${on}Opacity=\"0\"><Border CornerRadius=\"1\" Background=\"{ThemeResource ${if dark { "SystemAccentColorLight1" } else { "SystemAccentColorDark1" }}}\"/><Path Data=\"M2.5,6 L5,8.5 L10.5,3.5\" Stroke=\"${if dark { "#17222B" } else { "#FFFFFF" }}\" StrokeThickness=\"1\"/></Grid></Grid>"
+}
+
+/// Adds the check box to a row style. A hovered row shows it empty and a selected one ticked.
+priv fn boxed(style: str, place: str, dark: bool) -> str {
+    let x = style.replace("{TemplateBinding VerticalContentAlignment}\"/>", "{TemplateBinding VerticalContentAlignment}\"/>${box_art(true, place, dark)}")
+    for name in ["PointerOver", "Pressed", "Selected", "PointerOverSelected", "PressedSelected"] {
+        let ticked = if name.ends_with("Selected") { "<Setter Target=\"TickOn.Opacity\" Value=\"1\"/>" } else { "" }
+        x = x.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters><Setter Target=\"Tick.Opacity\" Value=\"1\"/>$ticked")
+    }
+    x
 }
 
 priv fn tile_style() -> str {
@@ -87,8 +110,8 @@ pub fn separator() -> str { "<Border Width=\"1\" Height=\"32\" Background=\"{The
 
 pub fn window(pl: bool, dark: bool) -> str {
     let light_colors = colors("#1A058CFF", "#33058CFF", "#FFFFFF", "#C2C9D9", "#4C607A", "#6D6D6D", "#F1F1F1", "#F7F7F7", "#1E395B")
-    let dark_colors = colors("#4D4D4D", "#505050", "#191919", "#2B2B2B", "#DEDEDE", "#DEDEDE", "#303030", "#2B2B2B", "#DEDEDE")
-    let rows = row_style("Row", "21", "RowOn").replace("Property=\"UseSystemFocusVisuals\" Value=\"False\"", "Property=\"UseSystemFocusVisuals\" Value=\"True\"").replace("<Setter Property=\"Template\">", "<Setter Property=\"CornerRadius\" Value=\"1\"/><Setter Property=\"FocusVisualMargin\" Value=\"0,1,0,-2\"/><Setter Property=\"FocusVisualPrimaryBrush\" Value=\"{ThemeResource RowEdge}\"/><Setter Property=\"FocusVisualPrimaryThickness\" Value=\"1\"/><Setter Property=\"FocusVisualSecondaryThickness\" Value=\"0\"/><Setter Property=\"Template\">")
+    let dark_colors = colors("#323232", "#505050", "#191919", "#2B2B2B", "#DEDEDE", "#DEDEDE", "#303030", "#2B2B2B", "#DEDEDE")
+    let rows = row_style("Row", "21", "RowOn").replace("<Setter Property=\"Template\">", "<Setter Property=\"CornerRadius\" Value=\"1\"/><Setter Property=\"Template\">")
     // File Explorer's rows have a highlight of 22 pixels, 1 pixel lower, that overlaps the next one, and their grey text turns dark.
     rows = rows.replace("CornerRadius=\"0\" Margin=\"0\"", "CornerRadius=\"1\" Margin=\"0,1,0,-2\"").replace("x:Name=\"ContentPresenter\"", "x:Name=\"ContentPresenter\" Foreground=\"{ThemeResource Dim}\"")
     for name in ["Selected", "PointerOverSelected", "PressedSelected"] {
@@ -96,10 +119,11 @@ pub fn window(pl: bool, dark: bool) -> str {
     }
     let nav_rows = row_style("NavRow", "24", "NavOn").replace("\"ContentPresenter\" Margin=\"0\"", "\"ContentPresenter\" Margin=\"-4,0,-4,0\"")
     // In the dark theme only the item with the keyboard has the bright highlight. Other selected ones are darker.
-    if dark { rows = two_shades(rows) }
+    rows = focus_look(rows, dark)
+    let box_rows = boxed(rows, "Margin=\"4,1,0,-1\" VerticalAlignment=\"Center\"", dark).replace("x:Key=\"Row\"", "x:Key=\"BoxRow\"")
     let home_rows = row_style("HomeRow", "34", "RowOn").replace("CornerRadius=\"0\"", "CornerRadius=\"4\"")
     let home_page = home(pl, dark)
-    let tiles = if dark { two_shades(tile_style()) } else { tile_style() }
+    let tiles = focus_look(tile_style(), dark)
     let back = nav_button("Back", "E72B", tr(pl, "Back (Alt + Left arrow)", "Wstecz (Alt + Strzałka w lewo)"))
     let fwd = nav_button("Forward", "E72A", tr(pl, "Forward (Alt + Right arrow)", "Dalej (Alt + Strzałka w prawo)"))
     let up = nav_button("Up", "E74A", tr(pl, "Up (Alt + Up arrow)", "W górę (Alt + Strzałka w górę)"))
@@ -141,7 +165,7 @@ pub fn window(pl: bool, dark: bool) -> str {
       <ResourceDictionary.ThemeDictionaries><ResourceDictionary x:Key="Light"><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="RowEdge" Color="#33058CFF"/><SolidColorBrush x:Key="NavRule" Color="#D6D6D6"/><SolidColorBrush x:Key="Foot" Color="#FFFFFF"/><SolidColorBrush x:Key="TabViewBorderBrush" Color="#DADADA"/>$light_colors</ResourceDictionary><ResourceDictionary x:Key="Dark"><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="RowEdge" Color="#29FFFFFF"/><SolidColorBrush x:Key="NavRule" Color="#383838"/><SolidColorBrush x:Key="Foot" Color="#1C1C1C"/><SolidColorBrush x:Key="TabViewBorderBrush" Color="#1D1D1D"/>$dark_colors</ResourceDictionary></ResourceDictionary.ThemeDictionaries>
       <Style x:Key="Cmd" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/><Setter Property="Height" Value="34"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="CornerRadius" Value="4"/></Style>
       <Style x:Key="Crumb" TargetType="Button" BasedOn="{StaticResource Cmd}"><Setter Property="Height" Value="24"/><Setter Property="FontSize" Value="14"/></Style>
-      $rows $nav_rows $home_rows $tiles
+      $rows $box_rows $nav_rows $home_rows $tiles
     </ResourceDictionary></Grid.Resources>
     <Grid.RowDefinitions><RowDefinition Height="39"/><RowDefinition Height="48"/><RowDefinition Height="48"/><RowDefinition/><RowDefinition Height="24"/></Grid.RowDefinitions>
     <TabView x:Name="Tabs" TabWidthMode="Equal" CanTearOutTabs="False" Margin="0,-1,0,0"><TabView.Resources><x:Double x:Key="TabViewItemMinHeight">32</x:Double><Thickness x:Key="TabViewItemHeaderPadding">8,3,4,5</Thickness><StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="LayerOnMicaBaseAltFillColorDefaultBrush"/></TabView.Resources><TabView.TabStripFooter><Grid x:Name="Drag" Background="Transparent" MinWidth="188"/></TabView.TabStripFooter></TabView>
@@ -161,6 +185,7 @@ pub fn window(pl: bool, dark: bool) -> str {
       <Border Grid.Column="1" Width="1" HorizontalAlignment="Left" Background="{ThemeResource Edge}"/><Thumb x:Name="Split" Grid.Column="1" Width="8" Margin="-4,0" Opacity="0"/>
       <Grid x:Name="Files" Grid.Column="2" Background="Transparent"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
         <ScrollViewer x:Name="Heads" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled"><StackPanel x:Name="Header" Orientation="Horizontal" Height="25" Margin="0,0,26,0"/></ScrollViewer>
+        <ListView x:Name="PlainRows" Visibility="Collapsed" ItemContainerStyle="{StaticResource Row}"/><ListView x:Name="BoxRows" Visibility="Collapsed" ItemContainerStyle="{StaticResource BoxRow}"/>
         <ListView x:Name="List" Grid.Row="1" ScrollViewer.HorizontalScrollMode="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" Padding="14,5,0,24" SelectionMode="Extended" CanDragItems="False" ItemContainerStyle="{StaticResource Row}"><ListView.Resources>${bars(dark, 25)}</ListView.Resources><ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
           <ListView.ItemTemplate><DataTemplate><Grid Height="21" HorizontalAlignment="Left"><Image Width="16" Height="16" HorizontalAlignment="Left"/><TextBlock HorizontalAlignment="Left" Foreground="{ThemeResource Ink}" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Visibility="Collapsed" Margin="-8,0,0,0"><FontIcon Glyph="&#xE70D;" FontSize="13" Width="13" Margin="-1,1,3,0" Foreground="${if dark { "#A6A6A6" } else { "#6D6D6D" }}"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="15" VerticalAlignment="Center" Foreground="$group_ink"/></StackPanel><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/><TextBlock HorizontalAlignment="Left" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></Grid></DataTemplate></ListView.ItemTemplate></ListView>
         <GridView x:Name="Tiles" Grid.Row="1" Visibility="Collapsed" Padding="14,5,0,24" SelectionMode="Extended" CanDragItems="False" ItemContainerStyle="{StaticResource Tile}"><GridView.Resources>${bars(dark, 0)}</GridView.Resources><GridView.ItemContainerTransitions><TransitionCollection/></GridView.ItemContainerTransitions>
@@ -239,16 +264,19 @@ pub fn art(name: str, dark: bool) -> str { icon(name, dark).replace("Width=\"16\
 
 /// The template of one item in every view but Details. Its children are the picture, the name, and for the last two views the type, size and date.
 /// The look of a file in every view but Details: File Explorer leaves gaps around the highlight, and grey text turns dark in it.
-pub fn tile_look(mode: u64, dark: bool) -> str {
+pub fn tile_look(mode: u64, boxes: bool, dark: bool) -> str {
     let edge = match mode { 0 => "1,1,0,0", 1 => "4,1,3,0", 2 => "2,1,1,0", 3 => "0,1,1,0", 4 => "0,1,10,0", 7 => "0,-1,0,0", _ => "0,1,4,3" }
     let x = tile_style().replace("CornerRadius=\"0\" Margin=\"0\"", "CornerRadius=\"1\" Margin=\"$edge\"")
     x = x.replace("x:Name=\"ContentPresenter\"", "x:Name=\"ContentPresenter\" Foreground=\"${if dark { "#DEDEDE" } else { "#6D6D6D" }}\"")
     for name in ["Selected", "PointerOverSelected", "PressedSelected"] {
         x = x.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters><Setter Target=\"ContentPresenter.Foreground\" Value=\"${if dark { "#DEDEDE" } else { "#232323" }}\"/>")
     }
-    x = x.replace("Property=\"UseSystemFocusVisuals\" Value=\"False\"", "Property=\"UseSystemFocusVisuals\" Value=\"True\"")
-    x = x.replace("<Setter Property=\"Template\">", "<Setter Property=\"CornerRadius\" Value=\"1\"/><Setter Property=\"FocusVisualMargin\" Value=\"$edge\"/><Setter Property=\"FocusVisualPrimaryBrush\" Value=\"${if dark { "#29FFFFFF" } else { "#33058CFF" }}\"/><Setter Property=\"FocusVisualPrimaryThickness\" Value=\"1\"/><Setter Property=\"FocusVisualSecondaryThickness\" Value=\"0\"/><Setter Property=\"Template\">")
-    x.replace("x:Key=\"Tile\" ", "").replace("{ThemeResource RowHover}", if dark { "#4D4D4D" } else { "#1A058CFF" }).replace("{ThemeResource RowOn}", if dark { "#505050" } else { "#33058CFF" })
+    x = focus_look(x, dark)
+    if boxes {
+        let place = match mode { 0 => "5,3,0,0", 1 => "8,3,0,0", 2 => "6,3,0,0", 3 | 4 => "4,4,0,0", 7 => "4,17,0,0", _ => "4,20,0,0" }
+        x = boxed(x, "Margin=\"$place\" VerticalAlignment=\"Top\"", dark)
+    }
+    x.replace("x:Key=\"Tile\" ", "").replace("{ThemeResource RowHover}", if dark { "#323232" } else { "#1A058CFF" }).replace("{ThemeResource RowOn}", if dark { "#505050" } else { "#33058CFF" })
 }
 
 pub fn tile(mode: u64, dark: bool) -> str {
@@ -287,7 +315,8 @@ priv fn bars(dark: bool, top: u64) -> str {
 pub const CELL: str = "<TextBlock HorizontalAlignment=\"Left\" FontFamily=\"Segoe UI\" FontSize=\"12\" VerticalAlignment=\"Center\" TextTrimming=\"CharacterEllipsis\"/>"
 
 /// A column title: a button that sorts, with the arrow of its filters on the right while the pointer is on it.
-pub fn title(text: str, w: f64, left: u64, mark: str, pl: bool, dark: bool) -> str {
+pub fn title(text: str, w: f64, left: u64, mark: str, boxed: bool, pl: bool, dark: bool) -> str {
+    let all = if boxed { "<Button Width=\"13\" Height=\"13\" Margin=\"11,6,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Left\" IsTabStop=\"False\" AutomationProperties.Name=\"${tr(pl, "Select all", "Zaznacz wszystko")}\"><Button.Template><ControlTemplate TargetType=\"Button\"><ContentPresenter/></ControlTemplate></Button.Template>${box_art(false, "", dark)}</Button>" } else { "" }
     let on = if dark { "#434343" } else { "#D9EBF9" }
     let ink = if dark { "#DEDEDE" } else { "#4C607A" }
     let bare = "<ControlTemplate TargetType=\"Button\"><Grid Background=\"Transparent\"/></ControlTemplate>"
@@ -300,7 +329,7 @@ pub fn title(text: str, w: f64, left: u64, mark: str, pl: bool, dark: bool) -> s
     <Grid x:Name="More" Opacity="0" IsHitTestVisible="False" Width="16" HorizontalAlignment="Right" Background="$on">${chevron(if dark { "#565656" } else { "#FFFFFF" }, 10, dark)}</Grid></Grid></ControlTemplate></Button.Template>
     <Grid><TextBlock FontFamily="Segoe UI" FontSize="12" TextTrimming="CharacterEllipsis" Margin="$left,0,7,1" VerticalAlignment="Center" Text="${winda.ui.esc(text)}" Foreground="$ink"/><Border Width="1" HorizontalAlignment="Right" Background="${if dark { "#636363" } else { "#E5E5E5" }}"/>
     <Button Width="16" Height="25" HorizontalAlignment="Right" IsTabStop="False" AutomationProperties.AutomationId="DropDown" AutomationProperties.Name="${tr(pl, "Filter dropdown", "Pole rozwijane filtrów")}"><Button.Template>$bare</Button.Template></Button>
-    <Thumb Width="8" HorizontalAlignment="Right" Opacity="0"/>$mark</Grid></Button>
+    <Thumb Width="8" HorizontalAlignment="Right" Opacity="0"/>$mark$all</Grid></Button>
     """
 }
 
