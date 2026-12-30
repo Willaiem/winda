@@ -162,7 +162,8 @@ const HOME_PAGE: u64 = 8
 const DROP: str = "<!--drop-->"
 const DRIVES: u64 = 9
 
-struct Tab { place: str, back: Vec<str>, fwd: Vec<str>, el: u64 }
+/// `picks` holds the names of what was selected when the tab was left.
+struct Tab { place: str, back: Vec<str>, fwd: Vec<str>, el: u64, picks: Vec<str> = [] }
 struct Col { id: u32, w: f64 }
 struct Sift { col: u32, name: str }
 struct NavRow { item: u64 = 0, name: str = "", place: str = "", depth: u64 = 0, pinned: bool = false, line: bool = false, open: bool = false, parent: bool = false, quick: bool = false }
@@ -637,6 +638,7 @@ priv fn first_place() -> str needs { std.Unsafe, Os } { if winda.shell.setting("
 priv fn add_tab(mut s: State, move place: str) needs { std.Unsafe, Os } {
     let raw = winda.ui.load("<TabViewItem><TabViewItem.IconSource><ImageIconSource/></TabViewItem.IconSource></TabViewItem>") ?? 0
     if raw == 0 { return }
+    leave_tab(mut s)
     s.tabs.push(Tab { place: place.clone(), back: [], fwd: [], el: raw })
     s.cur = s.tabs.len() - 1
     let v = winda.ui.get(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_GET_TAB_ITEMS)
@@ -653,7 +655,21 @@ priv fn close_tab(mut s: State, i: u64) needs { std.Unsafe, Os } {
     if s.cur > i || s.cur >= s.tabs.len() { s.cur -= 1 }
     winda.ui.set(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_PUT_SELECTED_INDEX, s.cur)
     let p = s.tabs[s.cur].place.clone()
-    let _ = show_place(mut s, p)
+    if show_place(mut s, p) { pick_again(mut s) }
+}
+
+/// Remembers the selection of the open tab.
+priv fn leave_tab(mut s: State) needs { std.Unsafe, Os } {
+    if s.cur < s.tabs.len() { s.tabs[s.cur].picks = [s.items[i].name.clone() for i in selected(s)] }
+}
+
+/// Selects what was selected when the open tab was left.
+priv fn pick_again(mut s: State) needs { std.Unsafe, Os } {
+    let names = s.tabs[s.cur].picks.clone()
+    if names.len() == 0 { return }
+    let picks: Vec<u64> = [i for i in 0..s.items.len() if names.contains(s.items[i].name)]
+    select(mut s, picks)
+    selection_changed(mut s)
 }
 
 /// Puts `s.tabs` in the order the user dragged the tabs into.
@@ -669,7 +685,7 @@ priv fn tab_order(mut s: State) needs { std.Unsafe, Os } {
     // In the middle of a drag the tab is in neither place.
     if order.len() != s.tabs.len() { return }
     let old = std.mem.take(mut s.tabs)
-    s.tabs = [Tab { place: old[k].place.clone(), back: old[k].back.clone(), fwd: old[k].fwd.clone(), el: old[k].el } for k in order]
+    s.tabs = [Tab { place: old[k].place.clone(), back: old[k].back.clone(), fwd: old[k].fwd.clone(), el: old[k].el, picks: old[k].picks.clone() } for k in order]
     let cur = s.cur
     for i in 0..order.len() { if order[i] == cur { s.cur = i } }
 }
@@ -716,9 +732,10 @@ priv fn tab_changed(mut s: State) needs { std.Unsafe, Os } {
     tab_order(mut s)
     let i = winda.ui.get(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_GET_SELECTED_INDEX) & 0xFFFFFFFF
     if i >= s.tabs.len() || i == s.cur { return }
+    leave_tab(mut s)
     s.cur = i
     let p = s.tabs[i].place.clone()
-    let _ = show_place(mut s, p)
+    if show_place(mut s, p) { pick_again(mut s) }
 }
 
 // Navigation
