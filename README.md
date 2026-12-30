@@ -25,7 +25,6 @@ These are open:
 
 - While the scroll bar of the list view is dragged, the columns move smoothly and settle on a whole one when it is let go. File Explorer moves by whole columns during the drag too.
 - The icons of the "..." menu are 1 pixel higher.
-- In the classic menu of a program, "Pin to taskbar" is missing and "Troubleshoot compatibility" is there, although File Explorer didn't show it in the same test.
 - At 150% scaling the rows of the Details view are 2 physical pixels higher than in File Explorer, because it rounds the height of the column header up.
 
 These are not compared yet:

@@ -1220,12 +1220,104 @@ pub fn extract(item: u64, hwnd: u64) needs { std.Unsafe, winda.sys.Api, winda.sy
 }
 
 priv fn explorer_extract(zip: str) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
-    let name = zip.split("\\")
-    if name.len() < 2 { return false }
+    let it = explorer_item(zip)?
+    if it == 0 { return false }
+    defer winda.sys.release(it)
+    // The wizard may come to the front. ASFW_ANY
+    let _ = winda.sys.Api.front_allow(0xFFFFFFFF)
+    let verb = bstr("extract")
+    defer winda.sys.Api.free(verb - 8)
+    // A VARIANT with a VT_BSTR
+    let v = winda.sys.Api.calloc(1, 24)
+    defer winda.sys.Api.free(v)
+    winda.sys.w16(v, 8)
+    winda.sys.w64(v + 8, verb)
+    // InvokeVerb of FolderItem
+    winda.sys.put(it, 23, v)?
+    true
+}
+
+/// The "Pin to taskbar" or "Unpin from taskbar" entry of a program, which Windows offers only in File Explorer's process.
+/// Returns the entry of that process, which the caller releases, and its text, or 0.
+priv fn taskbar_entry(file: str) -> (u64, str) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let it = explorer_item(file)?
+    if it == 0 { return (0, "") }
+    defer winda.sys.release(it)
+    let verbs = winda.sys.get(it, 22)?
+    if verbs == 0 { return (0, "") }
+    defer winda.sys.release(verbs)
+    let pin = windows_text("shell32.dll", 5386)
+    let unpin = windows_text("shell32.dll", 5387)
+    // SysFreeString
+    let lib = winda.sys.wide("oleaut32.dll")
+    let free = winda.sys.Api.get_proc_at(winda.sys.Api.load_library(lib, 0, 0x800), 6)
+    winda.sys.Api.free(lib)
+    let v = winda.sys.Api.calloc(1, 24)
+    defer winda.sys.Api.free(v)
+    let n = winda.sys.get(verbs, 7)? & 0xFFFFFFFF
+    for i in 0..n {
+        // A VARIANT with a VT_I4
+        winda.sys.w16(v, 3)
+        winda.sys.w32(v + 8, i.to_u32())
+        let one = winda.sys.get1(verbs, 10, v)?
+        if one == 0 { continue }
+        let raw = winda.sys.get(one, 9) ?? 0
+        let name = if raw == 0 { "" } else { winda.sys.text(raw) }
+        if raw != 0 && free != 0 { let _ = winda.sys.Com.c1(free, raw) }
+        if name != "" && (name == pin || name == unpin) { return (one, name) }
+        winda.sys.release(one)
+    }
+    (0, "")
+}
+
+/// Gives the menu of a program or a shortcut the entries that it has in File Explorer's process. Returns the one for the taskbar, or 0.
+priv fn program_entries(menu: u64, pop: u64, file: str) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let info = winda.sys.Api.calloc(1, 80)
+    defer winda.sys.Api.free(info)
+    winda.sys.w32(info, 80)
+    let entry: u64 = 0
+    // The menu of a shortcut has a line before "Copy as path". The entry goes above it.
+    let after_line = false
+    let i: u32 = 0
+    while i.to_i64() < winda.sys.Api.popup_count(pop).to_i64() {
+        // Number, submenu and type
+        winda.sys.w32(info + 4, 0x106)
+        let _ = winda.sys.Api.popup_item(pop, i, 1, info)
+        let id = winda.sys.r32(info + 16).to_u64()
+        let plain = winda.sys.r32(info + 8) & 0x800 == 0 && winda.sys.r64(info + 24) == 0 && id > 0 && id < 0x8000
+        let verb = if plain { std.text.lower(verb_of(menu, id - 1)) } else { "" }
+        if verb == "troubleshoot" && winda.menu.replaced() {
+            // The File Explorer that StartAllBack changes doesn't have it.
+            let _ = winda.sys.Api.popup_delete(pop, i, 0x400)
+            continue
+        }
+        if verb == "copyaspath" && entry == 0 {
+            let found = taskbar_entry(file) ?? (0, "")
+            entry = found.0
+            if entry != 0 {
+                let text = winda.sys.wide(found.1)
+                let _ = winda.sys.Api.popup_insert(pop, if after_line { i - 1 } else { i }, 0x400, TASKBAR, text)
+                winda.sys.Api.free(text)
+                i += 1
+            }
+        }
+        after_line = winda.sys.r32(info + 8) & 0x800 != 0
+        i += 1
+    }
+    entry
+}
+
+/// The number of the entry for the taskbar in the classic menu.
+const TASKBAR: u64 = 0xF000
+
+/// A file as a FolderItem of the running File Explorer, or 0. The caller releases it.
+priv fn explorer_item(file_path: str) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let name = file_path.split("\\")
+    if name.len() < 2 { return 0 }
     let file = name[name.len() - 1].clone()
     // A file in the root of a drive keeps the backslash of its folder.
-    let end = zip.len() - file.len()
-    let folder = if end == 3 { zip[0..3].clone() } else { zip[0..end - 1].clone() }
+    let end = file_path.len() - file.len()
+    let folder = if end == 3 { file_path[0..3].clone() } else { file_path[0..end - 1].clone() }
     // IShellWindows of the running shell
     let c = winda.sys.guid("9ba05972-f6a8-11cf-a442-00a0c90a8f39")
     let g = winda.sys.guid("85cb6900-4d95-11cf-960c-0080c7f4ee85")
@@ -1242,18 +1334,18 @@ priv fn explorer_extract(zip: str) -> bool needs { std.Unsafe, winda.sys.Api, wi
     // FindWindowSW: SWC_DESKTOP and SWFO_NEEDDISPATCH
     winda.sys.ok(winda.sys.Com.c7(winda.sys.slot(windows, 15), windows, cell + 24, cell + 48, 8, cell + 8, 1, cell), 2021)?
     let found = winda.sys.r64(cell)
-    if found == 0 { return false }
+    if found == 0 { return 0 }
     defer winda.sys.release(found)
     let browser = winda.sys.cast(found, "eab22ac1-30c1-11cf-a7eb-0000c05bae0b")?
     defer winda.sys.release(browser)
     // Document of IWebBrowser, then Application of IShellFolderViewDual
     let doc = winda.sys.get(browser, 18)?
-    if doc == 0 { return false }
+    if doc == 0 { return 0 }
     defer winda.sys.release(doc)
     let view = winda.sys.cast(doc, "e7a1af80-4d96-11cf-960c-0080c7f4ee85")?
     defer winda.sys.release(view)
     let app = winda.sys.get(view, 7)?
-    if app == 0 { return false }
+    if app == 0 { return 0 }
     defer winda.sys.release(app)
     let shell = winda.sys.cast(app, "d8f015c0-c278-11ce-a49e-444553540000")?
     defer winda.sys.release(shell)
@@ -1264,21 +1356,12 @@ priv fn explorer_extract(zip: str) -> bool needs { std.Unsafe, winda.sys.Api, wi
     winda.sys.w64(cell + 80, text)
     // NameSpace, then ParseName of Folder
     let dir = winda.sys.get1(shell, 9, cell + 72)?
-    if dir == 0 { return false }
+    if dir == 0 { return 0 }
     defer winda.sys.release(dir)
     let leaf = bstr(file)
     defer winda.sys.Api.free(leaf - 8)
     let it = winda.sys.get1(dir, 12, leaf)?
-    if it == 0 { return false }
-    defer winda.sys.release(it)
-    // The wizard may come to the front. ASFW_ANY
-    let _ = winda.sys.Api.front_allow(0xFFFFFFFF)
-    let verb = bstr("extract")
-    defer winda.sys.Api.free(verb - 8)
-    winda.sys.w64(cell + 80, verb)
-    // InvokeVerb of FolderItem
-    winda.sys.put(it, 23, cell + 72)?
-    true
+    it
 }
 
 /// Text as a BSTR, whose length in bytes is right before it. The caller frees the block, which starts 8 bytes earlier.
@@ -1387,6 +1470,9 @@ pub fn classic_menu(folder: u64, items: Vec<u64>, extra: Vec<Extra>, rename: u64
     // Explore, CMF_CANRENAME for a single item, and CMF_EXTENDEDVERBS when Shift was held.
     winda.sys.ok(winda.sys.Com.c6(winda.sys.slot(menu, 3), menu, pop, 0, 1, 0x7FFF, (if items.len() == 1 { 0x14u64 } else { 4u64 }) | (if more { 0x100u64 } else { 0u64 })), 2004)?
     if old_menus() { leave_out(pop, more, items.len() > 0) }
+    let file = if items.len() == 1 { std.text.lower(path(items[0])) } else { "" }
+    let taskbar = if file.ends_with(".exe") || file.ends_with(".lnk") { program_entries(menu, pop, path(items[0])) } else { 0 }
+    defer winda.sys.release(taskbar)
     // Only the menu of a file has a bold entry.
     if items.len() == 0 { let _ = winda.sys.Api.popup_no_default(pop, 0xFFFFFFFF, 0) }
     // What File Explorer adds for a folder comes after its first entry, Open.
@@ -1421,6 +1507,8 @@ pub fn classic_menu(folder: u64, items: Vec<u64>, extra: Vec<Extra>, rename: u64
     let id = winda.sys.Api.popup_track(pop, 0x100, x, y, hwnd, 0).to_i64().to_u64()
     let _ = winda.sys.Api.hook_off(hwnd, proc, 1)
     if id == 0 { return 0 }
+    // DoIt of FolderItemVerb
+    if id == TASKBAR { winda.sys.call(taskbar, 10)?; return 0 }
     if id >= 0x8000 { return id - 0x8000 }
     let verb = verb_of(menu, id - 1)
     if verb == "rename" { return rename }
