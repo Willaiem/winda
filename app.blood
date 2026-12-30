@@ -52,6 +52,7 @@ const EV_SIFT_TICK: u64 = 38
 const EV_SIFT_SHUT: u64 = 39
 /// The files got the keyboard (1) or lost it (0).
 const EV_LIT: u64 = 40
+const EV_WHEEL: u64 = 41
 
 // Commands, the argument of `EV_ACT`.
 const BACK: u64 = 1
@@ -243,6 +244,11 @@ pub struct State {
     list_seen: f64 = 0.0
     /// The ticks for which the list stays at `list_first`.
     list_hold: u64 = 0
+    list_turn: i32 = 0
+    /// The panel of the list view that reports the wheel.
+    list_panel: u64 = 0
+    /// The tabs whose close button has its tip.
+    tips_for: Vec<u64> = []
     thumb_in: u64 = 0
     new_menu: u64 = 0
     new_pop: u64 = 0
@@ -533,6 +539,7 @@ priv fn wire(s: State) needs { std.Unsafe, Os } {
     on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_POINTER_MOVED, EV_MOVE, 0)
     on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_POINTER_RELEASED, EV_LIFT, 0)
     on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_POINTER_CAPTURE_LOST, EV_LIFT, 0)
+    on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_POINTER_WHEEL_CHANGED, EV_WHEEL, 0)
     on(s, s.nav_el, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_ADD_CONTAINER_CONTENT_CHANGING, EV_NAV_ROW, 0)
     on(s, s.nav_el, ue, winda.api.UI_ELEMENT_ADD_TAPPED, EV_NAV_TAP, 0)
     on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_TAPPED, EV_TAP, 0)
@@ -574,6 +581,7 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         33 => { head_tap(mut s, args); box_tap(mut s, args); if s.boxes { s.before = selected(s) } }
         34 => tab_out(mut s, args)
         35 => tab_order(mut s)
+        41 => list_wheel(mut s, args)
         36 => sift_open(mut s, arg)
         37 => sift_pick(mut s, arg, true)
         38 => sift_pick(mut s, arg, false)
@@ -618,7 +626,7 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         27 => nav_arrows(mut s, arg == 1)
         29 => box_start(mut s, args)
         30 => box_move(mut s, args)
-        31 => { if s.box_on { s.box_on = false; s.box_keep = []; winda.ui.show(el(s, "Box"), false) } }
+        31 => { if s.box_on { s.focus = true; s.box_on = false; s.box_keep = []; winda.ui.show(el(s, "Box"), false) } }
         32 => { s.dirty = 5; drop_mark(mut s, 0) }
         _ => {}
     }
@@ -700,6 +708,27 @@ priv fn tab_order(mut s: State) needs { std.Unsafe, Os } {
     s.tabs = [Tab { place: old[k].place.clone(), back: old[k].back.clone(), fwd: old[k].fwd.clone(), el: old[k].el, picks: old[k].picks.clone() } for k in order]
     let cur = s.cur
     for i in 0..order.len() { if order[i] == cur { s.cur = i } }
+}
+
+/// WinUI names no shortcut or another one in the tips of the buttons that add and close a tab.
+priv fn tab_tips(mut s: State) needs { std.Unsafe, Os } {
+    let all = [x.el for x in s.tabs]
+    all.push(s.tabs_el)
+    s.tips_for = [x for x in s.tips_for if all.contains(x)]
+    for x in all {
+        if s.tips_for.contains(x) { continue }
+        let b = winda.ui.part(x, if x == s.tabs_el { "AddButton" } else { "CloseButton" }, 8)
+        if b == 0 { continue }
+        let text = if x == s.tabs_el { t(s, "Add New Tab (Ctrl+T)", "Dodaj nową kartę (Ctrl+T)") } else { t(s, "Close Tab (Ctrl+W)", "Zamknij kartę (Ctrl+W)") }
+        let tip = winda.ui.load("<TextBlock Text=\"$text\"/>") ?? 0
+        let help = winda.sys.factory("Microsoft.UI.Xaml.Controls.ToolTipService", winda.api.TOOL_TIP_SERVICE_STATICS) ?? 0
+        let d = winda.sys.cast(b, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
+        if help != 0 && d != 0 { let _ = winda.sys.Com.c3(winda.sys.slot(help, winda.api.TOOL_TIP_SERVICE_STATICS_SET_TOOL_TIP), help, d, tip); s.tips_for.push(x) }
+        winda.sys.release(d)
+        winda.sys.release(help)
+        winda.sys.release(tip)
+        winda.sys.release(b)
+    }
 }
 
 /// A tab dropped outside the strip becomes a window of its own at that place.
@@ -1385,6 +1414,14 @@ priv fn list_thumb(mut s: State) needs { std.Unsafe, Os } {
     // A panel would fit another row under the titles of groups in a low window.
     let panel = winda.ui.get(s.tiles, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
     if panel != 0 {
+        // The scroll viewer keeps the wheel for itself, so the panel inside it listens.
+        if panel != s.list_panel {
+            s.list_panel = panel
+            let clear = winda.ui.load("<SolidColorBrush Color=\"Transparent\"/>") ?? 0
+            winda.ui.set(panel, winda.api.PANEL, winda.api.PANEL_PUT_BACKGROUND, winda.sys.cast(clear, "2de3cb83-1329-5679-88f8-c822bc5442cb") ?? 0)
+            winda.sys.release(clear)
+            on(s, panel, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_ADD_POINTER_WHEEL_CHANGED, EV_WHEEL, 0)
+        }
         if winda.ui.get(panel, winda.api.ITEMS_WRAP_GRID, winda.api.ITEMS_WRAP_GRID_GET_MAXIMUM_ROWS_OR_COLUMNS) & 0xFFFFFFFF != s.list_deep { winda.ui.set(panel, winda.api.ITEMS_WRAP_GRID, winda.api.ITEMS_WRAP_GRID_PUT_MAXIMUM_ROWS_OR_COLUMNS, s.list_deep) }
         winda.sys.release(panel)
     }
@@ -2259,10 +2296,11 @@ priv fn select(mut s: State, picks: Vec<u64>, jump: bool = true) needs { std.Uns
 priv fn focus_list(s: State) -> bool needs { std.Unsafe, Os } {
     if s.items.len() == 0 { return true }
     let sel = selected(s)
-    let at = row_of(s, if sel.len() > 0 { sel[0] } else if s.last_on < s.items.len() { s.last_on } else { 0 })
+    let at = row_of(s, if sel.len() > 0 && (sel.len() < s.items.len() || s.last_on >= s.items.len()) { sel[0] } else if s.last_on < s.items.len() { s.last_on } else { 0 })
     let map = winda.sys.cast(view_el(s), winda.api.ITEM_CONTAINER_MAPPING) ?? 0
     let c = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_CONTAINER_FROM_INDEX, at) ?? 0
-    let done = c != 0 && winda.ui.focus(c)
+    // The frame stays on the last item when nothing is selected. 2 is Keyboard and 3 is Programmatic, which hides the frame after a click.
+    let done = c != 0 && winda.ui.focus(c, if sel.len() == 0 || sel.len() == s.items.len() { 2 } else { 3 })
     winda.sys.release(c)
     winda.sys.release(map)
     done
@@ -3435,6 +3473,8 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
         169 => { s.boxes = !s.boxes; winda.shell.save_setting("AutoCheckSelect", if s.boxes { 1 } else { 0 }); layout(mut s); header(s); fill_list(mut s, false) }
         170 => {
             let all: Vec<u64> = []
+            if s.before.len() > 0 && s.before.len() < s.items.len() { s.last_on = s.before[0] }
+            s.focus = true
             if selected(s).len() < s.items.len() { for i in 0..s.items.len() { all.push(i) } }
             select(mut s, all, false)
             selection_changed(mut s)
@@ -3990,7 +4030,28 @@ priv fn list_titles(s: State, seen: f64) needs { std.Unsafe, Os } {
     }
 }
 
-/// The list view always starts with a whole column. A short move goes to the next one, a longer one to the nearest.
+/// A notch of the wheel moves the list view by a column.
+priv fn list_wheel(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    if mode(s) != LIST || s.tiles_view == 0 || s.list_free <= 0.0 { return }
+    let a = winda.sys.cast(args, winda.api.POINTER_ROUTED_EVENT_ARGS) ?? 0
+    let p = if a == 0 { 0 } else { winda.sys.get1(a, winda.api.POINTER_ROUTED_EVENT_ARGS_GET_CURRENT_POINT, 0) ?? 0 }
+    let props = winda.ui.get(p, winda.api.POINTER_POINT, winda.api.POINTER_POINT_GET_PROPERTIES)
+    let by = winda.ui.get(props, winda.api.POINTER_POINT_PROPERTIES, winda.api.POINTER_POINT_PROPERTIES_GET_MOUSE_WHEEL_DELTA).to_u32().to_i32()
+    let flat = winda.ui.get(props, winda.api.POINTER_POINT_PROPERTIES, winda.api.POINTER_POINT_PROPERTIES_GET_IS_HORIZONTAL_MOUSE_WHEEL) & 0xFF != 0
+    winda.sys.release(props)
+    winda.sys.release(p)
+    winda.sys.release(a)
+    if flat { return }
+    // Otherwise the scroll viewer takes the event as well.
+    winda.ui.set(args, winda.api.POINTER_ROUTED_EVENT_ARGS, winda.api.POINTER_ROUTED_EVENT_ARGS_PUT_HANDLED, 1)
+    s.list_turn += by
+    let col = s.list_first
+    while s.list_turn <= -120 { s.list_turn += 120; if col + 1 < s.list_cols.len() { col += 1 } }
+    while s.list_turn >= 120 { s.list_turn -= 120; if col > 0 { col -= 1 } }
+    if col != s.list_first { list_to(mut s, col); s.list_hold = 3 }
+}
+
+/// The list view always starts with a whole column, so it goes to the nearest one when the scroll bar is let go.
 priv fn list_snap(mut s: State) needs { std.Unsafe, Os } {
     if mode(s) != LIST || s.tiles_view == 0 || s.list_cols.len() == 0 { return }
     let now = winda.ui.get_f(s.tiles_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_HORIZONTAL_OFFSET)
@@ -4005,13 +4066,11 @@ priv fn list_snap(mut s: State) needs { std.Unsafe, Os } {
         if now - old >= 1.0 || old - now >= 1.0 { let c = s.list_first; list_to(mut s, c) }
         return
     }
-    if !still || (now - old < 1.0 && old - now < 1.0) { return }
+    if !still || down(1) || (now - old < 1.0 && old - now < 1.0) { return }
     let near: u64 = 0
     while near + 1 < s.list_cols.len() && list_start(s, near + 1) <= now + 1.0 { near += 1 }
     if near + 1 < s.list_cols.len() && now - list_start(s, near) > 1.0 {
-        let next = list_start(s, near + 1)
-        let up = if near == s.list_first { true } else if near + 1 == s.list_first { false } else { next - now < now - list_start(s, near) }
-        if up { near += 1 }
+        if list_start(s, near + 1) - now < now - list_start(s, near) { near += 1 }
     }
     list_to(mut s, near)
 }
@@ -4182,6 +4241,7 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.save_in > 0 { s.save_in -= 1; if s.save_in == 0 { save_look(s) } }
     follow(mut s)
     if s.nav_seek { nav_show(mut s) }
+    tab_tips(mut s)
     list_snap(mut s)
     list_thumb(mut s)
     if s.rename_in > 0 { s.rename_in -= 1; if s.rename_in == 0 { rename_start(mut s) } }

@@ -72,10 +72,10 @@ pub fn width(obj: u64, w: f64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com 
 }
 
 /// Whether the element took the keyboard.
-pub fn focus(obj: u64) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+pub fn focus(obj: u64, how: u64 = 3) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let p = winda.sys.cast(obj, winda.api.UI_ELEMENT) ?? 0
     if p == 0 { return false }
-    let r = winda.sys.get1(p, winda.api.UI_ELEMENT_FOCUS, 3) ?? 0
+    let r = winda.sys.get1(p, winda.api.UI_ELEMENT_FOCUS, how) ?? 0
     winda.sys.release(p)
     r & 0xFF != 0
 }

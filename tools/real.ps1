@@ -1,6 +1,6 @@
 ﻿# Plays steps with the real mouse and keyboard in winda or in a new File Explorer window. Run only with the user's permission.
 # Points are relative to the window, which is put at 200,100. Steps:
-#   move:X,Y  click:X,Y  right:X,Y  double:X,Y  down:X,Y  glide:X,Y  up  keys:17+65 (virtual keys, held together)  wait:MS  shot:FILE  now (the selected names)  size:W,H
+#   move:X,Y  click:X,Y  right:X,Y  double:X,Y  down:X,Y  glide:X,Y  up  wheel:DELTA (-120 is one notch down)  keys:17+65 (virtual keys, held together)  wait:MS  shot:FILE  above:FILE (the title bar and what is over it)  now (the selected names)  size:W,H
 param([string]$Folder, [string]$StepsFile, [string]$Exe = "winda.exe", [switch]$Native, [int]$Wide = 1200, [int]$High = 760)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type -TypeDefinition @'
@@ -28,6 +28,7 @@ public static class M {
   delegate bool P(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
   public static System.Collections.Generic.List<IntPtr> Cabinets() { var o = new System.Collections.Generic.List<IntPtr>(); EnumWindows((h, l) => { var s = new StringBuilder(200); GetClassName(h, s, 200); if (s.ToString() == "CabinetWClass" && IsWindowVisible(h)) o.Add(h); return true; }, IntPtr.Zero); return o; }
+  public static void Wheel(int d) { mouse_event(0x800, 0, 0, unchecked((uint)d), IntPtr.Zero); }
   public static IntPtr Top(int x, int y) { PT p; p.X = x; p.Y = y; return GetAncestor(WindowFromPoint(p), 2); }
   public static uint Owner(int x, int y) { PT p; p.X = x; p.Y = y; uint q; GetWindowThreadProcessId(WindowFromPoint(p), out q); return q; }
   public static string Capture(IntPtr top) { uint q; uint t = GetWindowThreadProcessId(top, out q); var i = new byte[72]; i[0] = 72; GetGUIThreadInfo(t, i); var c = (IntPtr)BitConverter.ToInt64(i, 24); var s = new StringBuilder(200); GetClassName(c, s, 200); return c + " " + s; }
@@ -62,6 +63,7 @@ try {
             double { Spot $arg; Ev 2; Ev 4; Start-Sleep -Milliseconds 60; Ev 2; Ev 4; Start-Sleep -Milliseconds 700 }
             down { Spot $arg; Ev 2; $down = $true; Start-Sleep -Milliseconds 120 }
             glide { $x, $y = $arg -split ','; $x = 200 + [int]$x; $y = 100 + [int]$y; $f = $at; for ($i = 1; $i -le 15; $i++) { [M]::Move([int]($f[0] + ($x - $f[0]) * $i / 15), [int]($f[1] + ($y - $f[1]) * $i / 15)); Start-Sleep -Milliseconds 25 }; $at = @($x, $y) }
+            wheel { [M]::Wheel([int]$arg); Start-Sleep -Milliseconds 60 }
             up { Ev 4; $down = $false; Start-Sleep -Milliseconds 300 }
             keys {
                 $q = 0; [void][M]::GetWindowThreadProcessId([M]::GetForegroundWindow(), [ref]$q)
@@ -75,6 +77,7 @@ try {
             wait { Start-Sleep -Milliseconds ([int]$arg) }
             size { $x, $y = $arg -split ','; [void][M]::SetWindowPos($h, [IntPtr](-1), 200, 100, [int]$x, [int]$y, 0x40); Start-Sleep -Milliseconds 500 }
             shot { $b = [Drawing.Bitmap]::new($Wide, $High); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(200, 100, 0, 0, $b.Size); $b.Save($arg) }
+            above { $b = [Drawing.Bitmap]::new($Wide, 160); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(200, 40, 0, 0, $b.Size); $b.Save($arg) }
             now {
                 $o = foreach ($e in $root.FindAll('Descendants', $PC::new([Windows.Automation.SelectionItemPattern]::IsSelectedProperty, $true))) { $r = $e.Current.BoundingRectangle; if ($r.X -gt 365 -and $r.Y -gt 230 -and $r.Y -lt 100 + $High - 40) { $e.Current.Name } }
                 "now: $($o -join ', ')"
