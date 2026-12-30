@@ -53,6 +53,8 @@ const EV_SIFT_SHUT: u64 = 39
 /// The files got the keyboard (1) or lost it (0).
 const EV_LIT: u64 = 40
 const EV_WHEEL: u64 = 41
+const EV_TAB_DRAG: u64 = 42
+const TAB: str = "<TabViewItem><TabViewItem.IconSource><ImageIconSource/></TabViewItem.IconSource></TabViewItem>"
 
 // Commands, the argument of `EV_ACT`.
 const BACK: u64 = 1
@@ -245,6 +247,10 @@ pub struct State {
     /// The ticks for which the list stays at `list_first`.
     list_hold: u64 = 0
     list_turn: i32 = 0
+    /// Whether a tab was dragged, and the ticks until it is replaced.
+    tab_drag: bool = false
+    tab_fix: u64 = 0
+    tab_look: bool = false
     /// The panel of the list view that reports the wheel.
     list_panel: u64 = 0
     /// The tabs whose close button has its tip.
@@ -555,6 +561,7 @@ priv fn wire(s: State) needs { std.Unsafe, Os } {
     on(s, s.root, ue, winda.api.UI_ELEMENT_ADD_PREVIEW_KEY_DOWN, EV_KEY, 0)
     on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_SELECTION_CHANGED, EV_TAB, 0)
     on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_TAB_DROPPED_OUTSIDE, EV_TAB_OUT, 0)
+    on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_TAB_DRAG_STARTING, EV_TAB_DRAG, 0)
     on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_TAB_DRAG_COMPLETED, EV_TAB_MOVED, 0)
     on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_ADD_TAB_BUTTON_CLICK, EV_TAB_ADD, 0)
     on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_TAB_CLOSE_REQUESTED, EV_TAB_CLOSE, 0)
@@ -580,7 +587,8 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         40 => s.lit = arg == 1
         33 => { head_tap(mut s, args); box_tap(mut s, args); if s.boxes { s.before = selected(s) } }
         34 => tab_out(mut s, args)
-        35 => tab_order(mut s)
+        35 => { tab_order(mut s); s.tab_drag = true }
+        42 => s.tab_drag = true
         41 => list_wheel(mut s, args)
         36 => sift_open(mut s, arg)
         37 => sift_pick(mut s, arg, true)
@@ -656,7 +664,7 @@ priv fn same(a: u64, b: u64) -> bool needs { std.Unsafe, Os } {
 priv fn first_place() -> str needs { std.Unsafe, Os } { if winda.shell.setting("LaunchTo", 2) == 1 { COMPUTER.clone() } else { HOME.clone() } }
 
 priv fn add_tab(mut s: State, move place: str) needs { std.Unsafe, Os } {
-    let raw = winda.ui.load("<TabViewItem><TabViewItem.IconSource><ImageIconSource/></TabViewItem.IconSource></TabViewItem>") ?? 0
+    let raw = winda.ui.load(TAB) ?? 0
     if raw == 0 { return }
     leave_tab(mut s)
     s.tabs.push(Tab { place: place.clone(), back: [], fwd: [], el: raw })
@@ -707,7 +715,37 @@ priv fn tab_order(mut s: State) needs { std.Unsafe, Os } {
     let old = std.mem.take(mut s.tabs)
     s.tabs = [Tab { place: old[k].place.clone(), back: old[k].back.clone(), fwd: old[k].fwd.clone(), el: old[k].el, picks: old[k].picks.clone() } for k in order]
     let cur = s.cur
-    for i in 0..order.len() { if order[i] == cur { s.cur = i } }
+    for i in 0..order.len() { if order[i] != i { s.tab_drag = true }; if order[i] == cur { s.cur = i } }
+}
+
+/// After a drag WinUI leaves the tab with the look of a pressed one, so some ticks after the button is let go a new tab takes its place.
+/// WinUI doesn't report every drag, so the order of the tabs is looked at as well.
+priv fn tab_drop(mut s: State) needs { std.Unsafe, Os } {
+    if down(1) { s.tab_look = true; return }
+    if s.tab_look { s.tab_look = false; if s.tabs.len() > 1 { tab_order(mut s) } }
+    if s.tab_drag { s.tab_drag = false; s.tab_fix = 8 }
+    if s.tab_fix == 0 { return }
+    s.tab_fix -= 1
+    if s.tab_fix > 0 { return }
+    tab_order(mut s)
+    s.tab_drag = false
+    let new = winda.ui.load(TAB) ?? 0
+    if new == 0 { return }
+    let old = s.tabs[s.cur].el
+    let ti = winda.api.TAB_VIEW_ITEM
+    let head = winda.ui.get(old, ti, winda.api.TAB_VIEW_ITEM_GET_HEADER)
+    let art = winda.ui.get(old, ti, winda.api.TAB_VIEW_ITEM_GET_ICON_SOURCE)
+    winda.ui.set(old, ti, winda.api.TAB_VIEW_ITEM_PUT_HEADER, 0)
+    winda.ui.set(new, ti, winda.api.TAB_VIEW_ITEM_PUT_HEADER, head)
+    winda.ui.set(new, ti, winda.api.TAB_VIEW_ITEM_PUT_ICON_SOURCE, art)
+    winda.sys.release(art)
+    winda.sys.release(head)
+    s.tabs[s.cur].el = new
+    let v = winda.ui.get(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_GET_TAB_ITEMS)
+    winda.ui.insert(v, s.cur, new)
+    winda.ui.set(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_PUT_SELECTED_INDEX, s.cur)
+    winda.ui.remove(v, s.cur + 1)
+    winda.sys.release(v)
 }
 
 /// WinUI names no shortcut or another one in the tips of the buttons that add and close a tab.
@@ -4241,6 +4279,7 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.save_in > 0 { s.save_in -= 1; if s.save_in == 0 { save_look(s) } }
     follow(mut s)
     if s.nav_seek { nav_show(mut s) }
+    tab_drop(mut s)
     tab_tips(mut s)
     list_snap(mut s)
     list_thumb(mut s)
