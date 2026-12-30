@@ -24,7 +24,6 @@ These can't be fixed with the parts that WinUI offers:
 These are open:
 
 - While the scroll bar of the list view is dragged, the columns move smoothly and settle on a whole one when it is let go. File Explorer moves by whole columns during the drag too.
-- The preview pane draws no shadow under a picture.
 - The scroll bar of a long filter menu shows only while the pointer is on it.
 - The extraction wizard is light in the dark theme. It is dark in a File Explorer that StartAllBack changes.
 - The icons of the "..." menu are 1 pixel higher.
@@ -33,6 +32,7 @@ These are open:
 
 These are not compared yet:
 
+- The shadow under a picture in the preview pane in the light theme. It matches in the dark theme.
 - Check boxes on the Home page
 - Display scaling other than 100% and 150%
 - What "Restore all items" and "Empty Recycle Bin" ask before they start. winda passes both to Windows' shell.
