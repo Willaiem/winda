@@ -23,7 +23,7 @@ These can't be fixed with the parts that WinUI offers:
 
 These are open:
 
-- At the far end of the list view, File Explorer leaves space so that the last page starts with a whole column.
+- The list view scrolls by whole columns, as in File Explorer, but it snaps to a column only when the scroll bar or the wheel comes to rest. This was not tried with a real mouse.
 - The preview pane draws no shadow under a picture.
 - The scroll bar of a long filter menu shows only while the pointer is on it.
 - The extraction wizard is light in the dark theme. It is dark in a File Explorer that StartAllBack changes.
@@ -32,14 +32,13 @@ These are open:
 - A click on the check box in the column header moves the focus frame to the first item, and a click on empty space hides the frame. File Explorer leaves it where it was.
 - A tab that was dragged to a new place stays grey after the drop.
 - The tips of the buttons that add and close a tab name no shortcut or a different one.
-- Without the compact view, File Explorer scrolls the navigation pane to the open folder. winda doesn't.
+- In a very low window, the navigation pane scrolls to the open folder but stops one row earlier than in File Explorer.
 - At 150% scaling the rows of the Details view are 2 physical pixels higher than in File Explorer, because it rounds the height of the column header up.
 
 These are not compared yet:
 
-- The dialog that picks columns in the light theme, and check boxes on the Home page
+- Check boxes on the Home page
 - Display scaling other than 100% and 150%
-- Page keys in a list view with groups
 - What "Restore all items" and "Empty Recycle Bin" ask before they start. winda passes both to Windows' shell.
 - Whether File Explorer windows that are already open follow a change of the Show menu in winda. New ones do.
 
