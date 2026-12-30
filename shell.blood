@@ -1237,7 +1237,7 @@ priv fn explorer_extract(zip: str) -> bool needs { std.Unsafe, winda.sys.Api, wi
     true
 }
 
-/// The "Pin to taskbar" or "Unpin from taskbar" entry of a program, which Windows offers only in File Explorer's process.
+/// The "Pin to taskbar" or "Unpin from taskbar" entry of a program, the first of which Windows offers only in File Explorer's process.
 /// Returns the entry of that process, which the caller releases, and its text, or 0.
 priv fn taskbar_entry(file: str) -> (u64, str) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
     let it = explorer_item(file)?
@@ -1278,6 +1278,7 @@ priv fn program_entries(menu: u64, pop: u64, file: str) -> u64 needs { std.Unsaf
     let entry: u64 = 0
     // The menu of a shortcut has a line before "Copy as path". The entry goes above it.
     let after_line = false
+    let there = false
     let i: u32 = 0
     while i.to_i64() < winda.sys.Api.popup_count(pop).to_i64() {
         // Number, submenu and type
@@ -1291,7 +1292,9 @@ priv fn program_entries(menu: u64, pop: u64, file: str) -> u64 needs { std.Unsaf
             let _ = winda.sys.Api.popup_delete(pop, i, 0x400)
             continue
         }
-        if verb == "copyaspath" && entry == 0 {
+        // "Unpin from taskbar" is there in every process.
+        if verb == "taskbarunpin" { there = true }
+        if verb == "copyaspath" && entry == 0 && !there {
             let found = taskbar_entry(file) ?? (0, "")
             entry = found.0
             if entry != 0 {
