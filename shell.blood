@@ -1685,12 +1685,12 @@ pub fn save_side_pane(open: u64, last: u64) needs { std.Unsafe, winda.sys.Api } 
 pub fn nav_pane() -> (u32, bool) needs { std.Unsafe, winda.sys.Api } {
     let v = numbers("Sizer", "PageSpaceControlSizer", 4)
     if v.len() < 4 || v[0] < 34 || v[0] > 4000 { return (160, true) }
-    (v[0], v[2] != 0)
+    (v[0], v[1] != 0)
 }
 
 /// `whole` is the width of the window's content, which File Explorer keeps next to the width of the pane.
 pub fn save_nav_pane(wide: u32, shown: bool, whole: u32) needs { std.Unsafe, winda.sys.Api } {
-    save_numbers("Sizer", "PageSpaceControlSizer", [wide, 0, if shown { 1 } else { 0 }, whole])
+    save_numbers("Sizer", "PageSpaceControlSizer", [wide, if shown { 1 } else { 0 }, 0, whole])
 }
 
 /// Lets a menu answer a window message. `look` comes from [[winda.menu.open]]. False leaves the message to the window.

@@ -50,6 +50,8 @@ const EV_SIFT: u64 = 36
 const EV_SIFT_ONLY: u64 = 37
 const EV_SIFT_TICK: u64 = 38
 const EV_SIFT_SHUT: u64 = 39
+/// The files got the keyboard (1) or lost it (0).
+const EV_LIT: u64 = 40
 
 // Commands, the argument of `EV_ACT`.
 const BACK: u64 = 1
@@ -248,6 +250,9 @@ pub struct State {
     /// What was selected before the mouse went down, for a click on a check box.
     before: Vec<u64> = []
     calm: u64 = 0
+    /// Whether the files have the keyboard, and whether the selected ones are painted that way.
+    lit: bool = false
+    lit_shown: bool = true
     compact: bool = false
     endings: bool = true
     rename_at: Option<u64> = .None
@@ -509,6 +514,8 @@ priv fn wire(s: State) needs { std.Unsafe, Os } {
     on(s, s.nav_el, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_ADD_CONTAINER_CONTENT_CHANGING, EV_NAV_ROW, 0)
     on(s, s.nav_el, ue, winda.api.UI_ELEMENT_ADD_TAPPED, EV_NAV_TAP, 0)
     on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_TAPPED, EV_TAP, 0)
+    on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_GOT_FOCUS, EV_LIT, 1)
+    on(s, el(s, "Files"), ue, winda.api.UI_ELEMENT_ADD_LOST_FOCUS, EV_LIT, 0)
     on(s, s.nav_el, ue, winda.api.UI_ELEMENT_ADD_POINTER_ENTERED, EV_NAV_HOVER, 1)
     on(s, s.nav_el, ue, winda.api.UI_ELEMENT_ADD_POINTER_EXITED, EV_NAV_HOVER, 0)
     on(s, el(s, "Address"), ue, winda.api.UI_ELEMENT_ADD_TAPPED, EV_ADDRESS_TAP, 0)
@@ -540,6 +547,8 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         3 => row(mut s, args)
         4 => selection_changed(mut s)
         5 => { if head_hit(s, args) is .Some(g) { toggle_group(mut s, g) } else if hit(s, args) is .Some(n) { if n < s.items.len() { act(mut s, OPEN) } } }
+        // Moving between two items loses and gets the focus, so the next tick paints the result.
+        40 => s.lit = arg == 1
         33 => { head_tap(mut s, args); box_tap(mut s, args); if s.boxes { s.before = selected(s) } }
         34 => tab_out(mut s, args)
         35 => tab_order(mut s)
@@ -1230,10 +1239,11 @@ priv fn list_groups(mut s: State) -> bool needs { std.Unsafe, Os } {
         }
     }
     let heads: Vec<f64> = [widest_at([g.clone()], 15) + 27.0 for g in s.groups]
+    let line = if s.compact { 21.0 } else { 33.0 }
     // Without room for all columns there is a scroll bar, which takes a part of the height.
     for bar in [0.0f64, 17.0] {
         let left = high - bar - (if s.groups.len() > 0 { 34.0 } else { 5.0 })
-        let deep = if left < 42.0 { 1 } else { (left / 21.0).to_u64() }
+        let deep = if left < 2.0 * line { 1 } else { (left / line).to_u64() }
         s.list_off = Vec.filled(s.items.len(), 0.0)
         s.list_own = Vec.filled(s.items.len(), 80.0)
         s.group_wide = []
@@ -1420,6 +1430,7 @@ priv fn group_by(mut s: State, col: u32) needs { std.Unsafe, Os } {
 priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } {
     let r = winda.ui.get(container, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
     if r == 0 { return }
+    if s.dark && !s.lit_shown { shade(s, container) }
     let item = s.items[n].item
     let img = winda.ui.child(r, 0)
     let name = winda.ui.child(r, 1)
@@ -1477,7 +1488,7 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
         winda.sys.release(h)
         // The group header stands between the fourth cell and the others.
         for i in 6..more_cells(r, s.cols.len() + 2) { let c = winda.ui.child(r, i); winda.ui.show(c, i - 2 < s.cols.len()); winda.sys.release(c) }
-        let tall = if s.compact { 21.0 } else { 32.0 }
+        let tall = if s.compact { 21.0 } else { 28.0 }
         height(container, tall)
         height(r, tall)
         // The row ends where the columns end, so the highlight does too.
@@ -1827,15 +1838,22 @@ priv fn net_bar(s: State) needs { std.Unsafe, Os } {
     if off.0 { winda.ui.text(el(s, "NetLabel"), if off.1 { t(s, "Network discovery and file sharing are turned off. Network computers and devices are not visible. Click to change...", "Fukcje odnajdowania sieci i udostępniania plików są wyłączone. Komputery i urządzenia sieciowe nie są widoczne. Kliknij, aby zmienić...") } else { t(s, "Network discovery is turned off. Network computers and devices are not visible. Click to change...", "Odnajdowanie sieci jest wyłączone. Komputery i urządzenia sieciowe nie są widoczne. Kliknij, aby zmienić...") }) }
 }
 
+/// Gives a list one of the row styles that the window keeps on hidden lists.
+priv fn row_look(s: State, list: u64, name: str) needs { std.Unsafe, Os } {
+    let look = winda.ui.get(el(s, name), winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEM_CONTAINER_STYLE)
+    winda.ui.set(list, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_PUT_ITEM_CONTAINER_STYLE, look)
+    winda.sys.release(look)
+}
+
 priv fn layout(mut s: State) needs { std.Unsafe, Os } {
     let m = mode(s)
     let d = m == DETAILS
     let home = m == HOME_PAGE
     net_bar(s)
     winda.ui.show(s.list, d)
-    let look = winda.ui.get(el(s, if s.boxes { "BoxRows" } else { "PlainRows" }), winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEM_CONTAINER_STYLE)
-    winda.ui.set(s.list, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_PUT_ITEM_CONTAINER_STYLE, look)
-    winda.sys.release(look)
+    let tall = if s.compact { "" } else { "Tall" }
+    row_look(s, s.list, "Look$tall${if s.boxes { "BoxRow" } else { "Row" }}")
+    row_look(s, s.nav_el, "Look${tall}NavRow")
     winda.ui.show(el(s, "Header"), d)
     winda.ui.show(el(s, "Home"), home)
     winda.ui.show(el(s, "Switch"), !home)
@@ -1851,10 +1869,10 @@ priv fn layout(mut s: State) needs { std.Unsafe, Os } {
         winda.sys.release(top)
         s.rough = uneven(s)
         let ic = winda.api.ITEMS_CONTROL
-        let tpl = winda.ui.load(winda.view.tile(m, s.boxes, s.dark)) ?? 0
+        let tpl = winda.ui.load(winda.view.tile(m, s.boxes, s.compact, s.dark)) ?? 0
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEM_TEMPLATE, tpl)
         winda.sys.release(tpl)
-        let look = winda.ui.load(winda.view.tile_look(m, s.boxes, s.dark)) ?? 0
+        let look = winda.ui.load(winda.view.tile_look(m, s.boxes, s.compact, s.dark)) ?? 0
         let style = winda.sys.cast(look, "65e1d164-572f-5b0e-a80f-9c02441fac49") ?? 0
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEM_CONTAINER_STYLE, style)
         winda.sys.release(style)
@@ -1896,7 +1914,6 @@ priv fn set_mode(mut s: State, m: u64) needs { std.Unsafe, Os } {
     layout(mut s)
     fill_list(mut s, true)
     if keep.len() > 0 { select(mut s, keep); selection_changed(mut s) }
-    s.focus = true
 }
 
 priv fn title(s: State, id: u32) -> str {
@@ -1926,13 +1943,13 @@ priv fn header(s: State) needs { std.Unsafe, Os } {
     for i in 0..s.cols.len() {
         let c = s.cols[i]
         let arrow = if c.id != s.sort { "" } else if s.desc { "&#xE70D;" } else { "&#xE70E;" }
-        let left: u64 = if i > 0 { 6 } else if s.boxes { 34 } else { 17 }
-        let shift = if i == 0 { "11" } else { "-1" }
+        let left: u64 = if i > 0 { 6 } else { (if s.boxes { 34u64 } else { 17u64 }) + (if s.compact { 0u64 } else { 13u64 }) }
+        let shift = if i == 0 { if s.compact { "11" } else { "24" } } else { "-1" }
         // The dark theme has a larger, brighter arrow.
         let mark = if s.dark && arrow != "" {
             "<Path Data=\"${if s.desc { "M0.5,0.5 L4.5,4.5 L8.5,0.5" } else { "M0.5,4.5 L4.5,0.5 L8.5,4.5" }}\" Stroke=\"#B4B4B4\" StrokeThickness=\"1\" Width=\"9\" Height=\"5\" Margin=\"$shift,0,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Center\" IsHitTestVisible=\"False\"/>"
         } else { "<FontIcon Glyph=\"$arrow\" FontSize=\"8\" Margin=\"$shift,-1,0,0\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Center\" IsHitTestVisible=\"False\" Foreground=\"#6D6D6D\"/>" }
-        let g = winda.ui.load(winda.view.title(title(s, c.id), c.w, left, mark, i == 0 && s.boxes, s.pl, s.dark)) ?? 0
+        let g = winda.ui.load(winda.view.title(title(s, c.id), c.w, left, mark, if i > 0 || !s.boxes { 0 } else if s.compact { 11 } else { 24 }, s.pl, s.dark)) ?? 0
         let inner = winda.ui.get(g, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT)
         on_click(s, g, EV_SORT, c.id.to_u64())
         let th = winda.ui.child(inner, 3)
@@ -2192,7 +2209,7 @@ priv fn box_tap(mut s: State, args: u64) needs { std.Unsafe, Os } {
     winda.sys.release(a)
     winda.sys.release(files)
     let m = mode(s)
-    let top = match m { DETAILS => if s.compact { 5.0 } else { 10.5 }, CONTENT => 17.0, TILES => 20.0, DRIVES => 23.0, SMALL | LIST => 4.0, _ => 3.0 }
+    let top = match m { DETAILS => if s.compact { 5.0 } else { 7.0 }, CONTENT => 17.0, TILES => 20.0, DRIVES => 23.0, SMALL => if s.compact { 4.0 } else { 9.0 }, LIST => if s.compact { 4.0 } else { 10.0 }, _ => 3.0 }
     let left = match m { EXTRA_LARGE => 5.0, LARGE => 8.0, MEDIUM => 6.0, _ => 4.0 }
     // The box is outside the item's own content, so the event does not know its item.
     let n = HEAD
@@ -3307,7 +3324,7 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
             select(mut s, all, false)
             selection_changed(mut s)
         }
-        153 => { s.compact = !s.compact; winda.shell.save_setting("UseCompactMode", if s.compact { 1 } else { 0 }); fill_list(mut s, false) }
+        153 => { s.compact = !s.compact; winda.shell.save_setting("UseCompactMode", if s.compact { 1 } else { 0 }); layout(mut s); header(s); fill_list(mut s, false) }
         154 => { s.endings = !s.endings; winda.shell.save_shown(s.hidden, s.endings); cut_names(mut s); refill(mut s) }
         70 => { s.hidden = !s.hidden; winda.shell.save_shown(s.hidden, s.endings); reload(mut s) }
         71 => { winda.ui.call(view_el(s), winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_SELECT_ALL); status(s) }
@@ -3971,9 +3988,24 @@ priv fn watch(mut s: State) needs { std.Unsafe, Os } {
     if h != 0xFFFFFFFFFFFFFFFF { s.watch = h }
 }
 
+/// Selected files are darker while the keyboard is elsewhere.
+priv fn shades(mut s: State) needs { std.Unsafe, Os } {
+    s.lit_shown = s.lit
+    for list in views(s) { for c in cells(s, list, list) { shade(s, c.el); winda.sys.release(c.el) } }
+}
+
+priv fn shade(s: State, container: u64) needs { std.Unsafe, Os } {
+    let b = winda.ui.load("<SolidColorBrush Color=\"${if s.lit_shown { "#3D3D3D" } else { "#303030" }}\"/>") ?? 0
+    let brush = winda.sys.cast(b, "2de3cb83-1329-5679-88f8-c822bc5442cb") ?? 0
+    winda.ui.set(container, winda.api.CONTROL, winda.api.CONTROL_PUT_BORDER_BRUSH, brush)
+    winda.sys.release(brush)
+    winda.sys.release(b)
+}
+
 priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.classic > 1 { s.classic -= 1 }
     if s.rename_at is .Some(_) { rename_fit(mut s) }
+    if s.dark && s.lit != s.lit_shown { shades(mut s) }
     // The selection before a press is the one from the last quiet moment, since WinUI tells nobody about presses on items.
     if s.boxes { s.calm = if down(1) { 0 } else { s.calm + 1 }; if s.calm == 2 { s.before = selected(s) } }
     if s.nav_save > 0 { s.nav_save -= 1; if s.nav_save == 0 { save_nav(s) } }
