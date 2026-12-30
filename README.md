@@ -20,7 +20,7 @@ These can't be fixed with the parts that WinUI and Windows offer:
 - WinUI smooths text differently from File Explorer's file list, so letters differ by a few shades and names can be 1 pixel wider or narrower.
 - In folders with more than 3000 items, all icon rows have the same height. File Explorer gives each row the height of its longest name. WinUI's panels that make only the visible tiles need equal cells, and when they don't have them they lose positions after a jump to the end. winda therefore uses a plain panel, which makes every tile at once. With 4000 files that takes 2 seconds longer to open, and more with each file.
 - The minimize button is 1 pixel further left than in File Explorer, and the other two buttons of the title bar are 1 pixel lower. Windows draws them.
-- "Pin to taskbar" is missing in the classic menu of programs and their shortcuts. Windows offers it only in File Explorer's process, does nothing when another program runs it there, and refuses the pin through its own `IPinnedList3` interface with "element not found".
+- "Pin to taskbar" is missing in the classic menu of programs and their shortcuts. Windows offers it only in File Explorer's process, does nothing when another program runs it there, and refuses the pin through its own `IPinnedList3` interface with "element not found". A temporary registry verb with the same command does nothing either. winda has "Show in Windows File Explorer" in that place, which selects the program there so that it can be pinned.
 
 These are open:
 
