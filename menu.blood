@@ -54,11 +54,15 @@ pub fn open(menu: u64, hwnd: u64, dark: bool) -> u64 needs { std.Unsafe, winda.s
     let face = winda.sys.wide("Segoe UI")
     for i in 0..2u64 { winda.sys.w64(c + 24 + i * 8, winda.sys.Api.font_new(0 - px(c, 12).to_i32(), 0, 0, 0, if i == 0 { 400 } else { 700 }, 0, 0, 0, 1, 0, 0, 5, 0, face)) }
     winda.sys.Api.free(face)
-    // The arrow of a submenu: how solid the pixels of its upper half are.
+    // The arrow of a submenu: how solid the pixels of its upper half are in the dark menu. The light one is thinner.
+    let light: Map<u64, u64> = Map.new()
+    for q in [(20u64, 9u64), (19, 9), (75, 38), (199, 154), (200, 154), (128, 75), (129, 75)] { light.insert(q.0, q.1) }
     let bits = winda.sys.Api.calloc(60, 4)
     for q in [(0u64, 0u64, 20u64), (1, 0, 75), (0, 1, 19), (1, 1, 199), (2, 1, 128), (1, 2, 19), (2, 2, 199), (3, 2, 128), (2, 3, 20), (3, 3, 199), (4, 3, 129), (3, 4, 20), (4, 4, 200), (5, 4, 128)] {
-        for y in [q.1, 9 - q.1] { winda.sys.w32(bits + (y * 6 + q.0) * 4, (if dark { q.2 * 0x01010101 } else { q.2 * 0x01000000 }).to_u32()) }
+        for y in [q.1, 9 - q.1] { winda.sys.w32(bits + (y * 6 + q.0) * 4, (if dark { q.2 * 0x01010101 } else { (light.get(q.2) ?? q.2) * 0x01000000 }).to_u32()) }
     }
+    // The lower end of the light arrow is blunt.
+    if !dark { winda.sys.w32(bits + 216, 37 * 0x01000000) }
     winda.sys.w64(c + 40, winda.shell.bitmap_of(bits, 6, 10))
     winda.sys.Api.free(bits)
     winda.sys.w32(c + 48, if replaced() { 1 } else { 0 })
@@ -66,6 +70,8 @@ pub fn open(menu: u64, hwnd: u64, dark: bool) -> u64 needs { std.Unsafe, winda.s
     let out = winda.sys.Api.calloc(1, 8)
     if winda.sys.Api.theme_color(winda.sys.r64(c + 16), BACK, 0, 3802, out) == 0 { color = winda.sys.r32(out) } else { color = if dark { 0x2C2C2C } else { 0xF9F9F9 } }
     winda.sys.Api.free(out)
+    // Black has no opacity, so the glass behind the menu shows.
+    if !dark && winda.sys.r32(c + 48) == 1 { color = 0 }
     winda.sys.w64(c + 56, winda.sys.Api.brush_new(color))
     c
 }
@@ -178,6 +184,7 @@ pub fn dress(c: u64, pop: u64) needs { std.Unsafe, winda.sys.Api } {
         // Some programs give their picture as the mark of an entry that is off.
         marks = marks || winda.sys.r32(info + 12) & 8 != 0
         let picture = if winda.sys.r64(info + 72) != 0 { winda.sys.r64(info + 72) } else if kind & 0x100 == 0 { winda.sys.r64(info + 40) } else { 0 }
+        let as_mark = kind & 0x100 == 0 && winda.sys.r64(info + 72) == 0 && picture != 0
         if kind & 0x100 != 0 {
             // The shell adds some pictures only when the menu opens.
             let known = winda.sys.r64(info + 48)
@@ -201,9 +208,9 @@ pub fn dress(c: u64, pop: u64) needs { std.Unsafe, winda.sys.Api } {
         winda.sys.w32(r + 40, if look & LINE != 0 { px(c, 7) } else if i == 0 || i + 1 == count { px(c, 25) } else { px(c, 24) })
         winda.sys.w32(r + 52, i.to_u32())
         winda.sys.w64(r + 56, pop)
-        // The entry of a double click is bold, and Windows leaves 10 pixels more for it.
+        // The entry of a double click is bold, and Windows leaves 10 pixels more for it. A picture given as a mark takes 14 pixels more.
         let main = winda.sys.r32(info + 12) & 0x1000 != 0
-        let own = text_wide(c, winda.sys.r64(c + (if main { 32 } else { 24 })), winda.sys.r64(r)) + (if main { px(c, 10) } else { 0 })
+        let own = text_wide(c, winda.sys.r64(c + (if main { 32 } else { 24 })), winda.sys.r64(r)) + (if main { px(c, 10) } else { 0 }) + (if as_mark { px(c, 14) } else { 0 })
         name_wide = std.num.max(name_wide, own)
         if parts.len() > 1 {
             let keys = text_wide(c, winda.sys.r64(c + 24), winda.sys.r64(r + 8))
@@ -321,16 +328,65 @@ priv fn soft_shadow() needs { std.Unsafe, winda.sys.Api } {
     let _ = winda.sys.Api.window_free(w)
 }
 
+/// Shades a box with black that lets the glass through.
+priv fn shade(dc: u64, x: i32, y: i32, x2: i32, y2: i32, solid: u32) needs { std.Unsafe, winda.sys.Api } {
+    let bits = winda.sys.Api.calloc(1, 4)
+    winda.sys.w32(bits, solid * 0x1000000)
+    let bmp = winda.shell.bitmap_of(bits, 1, 1)
+    winda.sys.Api.free(bits)
+    blend(dc, bmp, x, y, x2 - x, y2 - y, 1, 1, false)
+    let _ = winda.sys.Api.gdi_free(bmp)
+}
+
+/// The frame of a row chosen with the keyboard on glass, which stays clear inside.
+priv fn ring(dc: u64, x: i32, y: i32, x2: i32, y2: i32) needs { std.Unsafe, winda.sys.Api } {
+    for e in [(x + 2, y, x2 - 2, y + 1), (x + 2, y2 - 1, x2 - 2, y2), (x, y + 2, x + 1, y2 - 2), (x2 - 1, y + 2, x2, y2 - 2)] { shade(dc, e.0, e.1, e.2, e.3, 255) }
+    // The corner: column, row and how solid it is
+    for q in [(0i32, 0i32, 65u32), (1, 0, 215), (0, 1, 215), (1, 1, 139), (2, 1, 12), (1, 2, 12)] {
+        for z in [(x + q.0, y + q.1), (x2 - 1 - q.0, y + q.1), (x + q.0, y2 - 1 - q.1), (x2 - 1 - q.0, y2 - 1 - q.1)] { shade(dc, z.0, z.1, z.0 + 1, z.1 + 1, q.2) }
+    }
+}
+
+/// Puts the glass of StartAllBack's light menus behind a menu: the color of the menu, 85% solid, over what is blurred behind it.
+priv fn glass(hwnd: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    let name = winda.sys.wide("winda.glass")
+    defer winda.sys.Api.free(name)
+    if winda.sys.Api.mark_get(hwnd, name) != 0 { return }
+    let _ = winda.sys.Api.mark_set(hwnd, name, 1)
+    let file = winda.sys.wide("user32.dll")
+    let set = winda.sys.Api.get_proc(winda.sys.Api.load_library(file, 0, 0x800), c"SetWindowCompositionAttribute")
+    winda.sys.Api.free(file)
+    if set == 0 { return }
+    let b = winda.sys.Api.calloc(5, 8)
+    // ACCENT_ENABLE_ACRYLICBLURBEHIND and its color, then WCA_ACCENT_POLICY with the place and size of that
+    winda.sys.w32(b, 4)
+    winda.sys.w32(b + 8, 0xDAF9F9F9)
+    winda.sys.w32(b + 16, 19)
+    winda.sys.w64(b + 24, b)
+    winda.sys.w64(b + 32, 16)
+    let _ = winda.sys.Com.c2(set, hwnd, b + 16)
+    winda.sys.Api.free(b)
+}
+
 /// Gives the edge around the rows their color. A dark menu gets a line around it too, since its theme has a much brighter one.
-priv fn frame(dc: u64, back: u64, side: i32, dark: bool) needs { std.Unsafe, winda.sys.Api } {
+priv fn frame(dc: u64, back: u64, side: i32, dark: bool, clear: bool) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let hwnd = winda.sys.Api.window_of(dc)
     if hwnd == 0 { return }
+    if clear { glass(hwnd) }
     let b = winda.sys.Api.calloc(1, 16)
     let _ = winda.sys.Api.window_box(hwnd, b)
     let w = int(b + 8) - int(b)
     let h = int(b + 12) - int(b + 4)
     let on = winda.sys.Api.window_dc(hwnd)
     for e in [(1i32, 1i32, w - 1, side), (1, h - side, w - 1, h - 1), (1, 1, side, h - 1), (w - side, 1, w - 1, h - 1)] { box_at(b, e.0, e.1, e.2, e.3); let _ = winda.sys.Api.dc_fill(on, b, back) }
+    if clear {
+        for e in [(0i32, 0i32, w, 1i32), (0, h - 1, w, h), (0, 1, 1, h - 1), (w - 1, 1, w, h - 1)] { box_at(b, e.0, e.1, e.2, e.3); let _ = winda.sys.Api.dc_fill(on, b, back) }
+        for e in [(3i32, 0i32, w - 3, 1i32), (3, h - 1, w - 3, h), (0, 3, 1, h - 3), (w - 1, 3, w, h - 3)] { shade(on, e.0, e.1, e.2, e.3, 32) }
+        // The corner: column, row and how solid it is
+        for q in [(1i32, 0i32, 4u32), (0, 1, 4), (2, 0, 18), (0, 2, 18), (1, 1, 28), (2, 1, 24), (1, 2, 24), (3, 1, 9), (1, 3, 9)] {
+            for z in [(q.0, q.1), (w - 1 - q.0, q.1), (q.0, h - 1 - q.1), (w - 1 - q.0, h - 1 - q.1)] { shade(on, z.0, z.1, z.0 + 1, z.1 + 1, q.2) }
+        }
+    }
     let brush = winda.sys.Api.brush_new(0x4B4B4B)
     if !dark {
         // Windows rounds the light menu, draws its thin line and shades it softly.
@@ -356,7 +412,7 @@ priv fn frame(dc: u64, back: u64, side: i32, dark: bool) needs { std.Unsafe, win
 }
 
 /// WM_DRAWITEM. 0 when the row is not ours, 1 when it is drawn, 2 when the shell still has to draw its picture with `l`.
-pub fn draw(c: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+pub fn draw(c: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let r = winda.sys.r64(l + 56)
     if winda.sys.r32(l) != 1 || !ours(c, r) { return 0 }
     let look = winda.sys.r32(r + 32)
@@ -375,9 +431,11 @@ pub fn draw(c: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
     let b = winda.sys.Api.calloc(1, 16)
     defer winda.sys.Api.free(b)
     let _ = winda.sys.Api.dc_fill(dc, l + 40, winda.sys.r64(c + 56))
+    let clear = winda.sys.r32(c + 52) == 0 && winda.sys.r32(c + 48) == 1
     if look & LINE != 0 {
         box_at(b, x + at(c, 8), y + at(c, 1), x2 - at(c, 8), y + at(c, 6))
-        let _ = winda.sys.Api.theme_draw(theme, dc, DIVIDER, 0, b, 0)
+        // The middle of the box is the line.
+        if clear { shade(dc, x + at(c, 8), y + at(c, 3), x2 - at(c, 8), y + at(c, 4), 27) } else { let _ = winda.sys.Api.theme_draw(theme, dc, DIVIDER, 0, b, 0) }
         let _ = winda.sys.Api.dc_cut(dc, x, y, x2, y2)
         return 1
     }
@@ -385,7 +443,7 @@ pub fn draw(c: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
         let mouse = pointed(r)
         let side = if mouse { 0 } else { at(c, 1) }
         box_at(b, x + side, top + at(c, 1), x2 - side, top + tall - at(c, 1))
-        let _ = winda.sys.Api.theme_draw(theme, dc, if mouse { ROW } else { KEY_ROW }, if !mouse { 1 } else if gray { 4 } else { 2 }, b, 0)
+        if clear && !mouse { ring(dc, x + side, top + at(c, 1), x2 - side, top + tall - at(c, 1)) } else { let _ = winda.sys.Api.theme_draw(theme, dc, if mouse { ROW } else { KEY_ROW }, if !mouse { 1 } else if gray { 4 } else { 2 }, b, 0) }
     }
     if winda.sys.r32(r + 44) == 0 && state & 8 != 0 {
         let side = at(c, 16)
@@ -404,7 +462,7 @@ pub fn draw(c: u64, l: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
     if look & OPENS != 0 {
         blend(dc, winda.sys.r64(c + 40), x2 - at(c, 15), top + at(c, 7), at(c, 6), at(c, 10), 6, 10, gray)
     }
-    frame(dc, winda.sys.r64(c + 56), at(c, 3), winda.sys.r32(c + 52) == 1)
+    frame(dc, winda.sys.r64(c + 56), at(c, 3), winda.sys.r32(c + 52) == 1, clear)
     if look & ASKS != 0 { return 2 }
     // Windows would add an arrow of its own.
     let _ = winda.sys.Api.dc_cut(dc, x, y, x2, y2)
