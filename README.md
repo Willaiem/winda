@@ -28,8 +28,7 @@ These are open:
 - The scroll bar of a long filter menu shows only while the pointer is on it.
 - The extraction wizard is light in the dark theme. It is dark in a File Explorer that StartAllBack changes.
 - The "..." menu is 6 pixels wider on the left.
-- In the light theme the classic menu has a flat background and darker arrows. File Explorer's lets a little of the window behind it through. A toolbar button also doesn't stay grey while its menu is open.
-- A tab that is dragged out becomes a window of its own when it is let go. File Explorer opens that window during the drag.
+- In the light theme the classic menu has a flat background and darker arrows. File Explorer's lets a little of the window behind it through.
 - In a very low window, the navigation pane scrolls to the open folder but stops one row earlier than in File Explorer.
 - At 150% scaling the rows of the Details view are 2 physical pixels higher than in File Explorer, because it rounds the height of the column header up.
 
