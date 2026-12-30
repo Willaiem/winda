@@ -1883,6 +1883,19 @@ pub fn take_tabs(hwnd: u64, proc: u64, state: u64) needs { winda.sys.Api, std.Un
     let _ = winda.sys.Api.hook_on(hwnd, proc, 2, state)
 }
 
+/// How far from the left edge a screen point is in the tab row of a window. Nothing when it is elsewhere or another window covers it.
+pub fn strip_x(hwnd: u64, at: u64) -> Option<f64> needs { std.Unsafe, winda.sys.Api } {
+    if winda.sys.Api.window_top(winda.sys.Api.window_at(at), 2) != hwnd { return .None }
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w64(c, at)
+    let _ = winda.sys.Api.to_client(hwnd, c)
+    let x = std.ffi.MutPtr.from_raw<i32>(c).read()
+    let y = std.ffi.MutPtr.from_raw<i32>(c + 4).read()
+    winda.sys.Api.free(c)
+    let high = (winda.sys.Api.window_dpi(hwnd) * 40 / 96).to_i64()
+    if x >= 0 && y.to_i64() >= 0 && y.to_i64() < high { .Some(x.to_f64()) } else { .None }
+}
+
 /// Gives a folder to the window of this app whose tab strip is at a screen point. False when there is none.
 pub fn give_tab(place: str, from: u64, at: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
     let to = winda.sys.Api.window_top(winda.sys.Api.window_at(at), 2)

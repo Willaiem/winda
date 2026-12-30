@@ -251,6 +251,8 @@ pub struct State {
     tab_drag: bool = false
     tab_fix: u64 = 0
     tab_look: bool = false
+    /// The ticks until the tabs get their widths again.
+    tab_even: u64 = 0
     /// The tab that was dropped outside, and the screen point.
     tab_off: u64 = 0
     tab_off_at: u64 = 0
@@ -751,6 +753,7 @@ priv fn tab_drop(mut s: State) needs { std.Unsafe, Os } {
     winda.ui.set(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_PUT_SELECTED_INDEX, s.cur)
     winda.ui.remove(v, s.cur + 1)
     winda.sys.release(v)
+    s.tab_even = 2
 }
 
 /// WinUI names no shortcut or another one in the tips of the buttons that add and close a tab.
@@ -790,6 +793,12 @@ pub fn tab_given(mut s: State, move place: str) needs { std.Unsafe, Os } { add_t
 
 /// Moves a tab to the window at a screen point, or to a new one there.
 priv fn tear(mut s: State, i: u64, from: u64) needs { std.Unsafe, Os } {
+    // WinUI also calls the rest of the title bar outside. File Explorer moves the tab there, to the end when it is past the last one.
+    if winda.shell.strip_x(s.hwnd, from) is .Some(x) {
+        let wide = pair(winda.ui.get(s.tabs[i].el, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_GET_ACTUAL_SIZE)).0 * s.scale
+        tab_to(mut s, i, if wide > 0.0 { std.num.min((x / wide).to_u64(), s.tabs.len() - 1) } else { s.tabs.len() - 1 })
+        return
+    }
     let c = winda.sys.Api.calloc(1, 8)
     winda.sys.w64(c, from)
     if winda.shell.give_tab(s.tabs[i].place, s.hwnd, from) {
@@ -809,6 +818,19 @@ priv fn tear(mut s: State, i: u64, from: u64) needs { std.Unsafe, Os } {
     let place = s.tabs[i].place.clone()
     close_tab(mut s, i)
     open_window(place, " $at")
+}
+
+/// Moves a tab to another place in its row. The open tab stays open.
+priv fn tab_to(mut s: State, i: u64, to: u64) needs { std.Unsafe, Os } {
+    s.tab_drag = true
+    if i == to { return }
+    let x = s.tabs[i].el
+    let v = winda.ui.get(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_GET_TAB_ITEMS)
+    winda.ui.remove(v, i)
+    winda.ui.insert(v, to, x)
+    winda.sys.release(v)
+    tab_order(mut s)
+    winda.ui.set(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_PUT_SELECTED_INDEX, s.cur)
 }
 
 priv fn move_to(s: State, at: u64) needs { std.Unsafe, Os } {
@@ -4295,6 +4317,14 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     follow(mut s)
     if s.nav_seek { nav_show(mut s) }
     tab_drop(mut s)
+    // WinUI leaves the tabs too narrow after one took another's place. A change of the width mode sets them again, but only after a layout.
+    if s.tab_even > 0 {
+        s.tab_even -= 1
+        if s.tab_even == 0 {
+            winda.ui.set(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_PUT_TAB_WIDTH_MODE, 1)
+            winda.ui.set(s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_PUT_TAB_WIDTH_MODE, 0)
+        }
+    }
     tab_tips(mut s)
     list_snap(mut s)
     list_thumb(mut s)
