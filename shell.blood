@@ -642,6 +642,16 @@ priv fn bind(item: u64, by: str, iid: str) -> u64 needs { std.Unsafe, winda.sys.
 }
 
 /// The name shown in File Explorer.
+/// What File Explorer shows in the tip of a file: its type, size and date, or what the kind of file adds.
+pub fn info_tip(item: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+    // IQueryInfo, and QITIPF_USESLOWTIP, which adds what a folder holds.
+    let q = bind(item, BY_UI, "00021500-0000-0000-c000-000000000046") ?? 0
+    if q == 0 { return "" }
+    let tip = winda.sys.text_owned(winda.sys.get1(q, 3, 8) ?? 0)
+    winda.sys.release(q)
+    tip.replace("\r", "")
+}
+
 pub fn display_name(item: u64) -> str needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     winda.sys.text_owned(winda.sys.get1(item, 5, 0) ?? 0)
 }

@@ -350,6 +350,13 @@ pub struct State {
     /// The column whose title was right-clicked, counted from 1, and whether its menu opens next.
     title_on: u64 = 0
     pub title_next: bool = false
+    /// How many more times a list or row without its parts may ask for another fill.
+    redo: u64 = 0
+    /// The item under the pointer, the ticks until its tip opens, where the pointer was last seen over it, the ticks since then, and the open tip.
+    tip_item: u64 = 0xFFFFFFFF
+    tip_in: u64 = 0
+    tip_at: u64 = 0
+    tip_el: u64 = 0
     /// Whether Shift was held when the classic menu was asked for. It shows more entries then.
     pub menu_more: bool = false
     /// Whether the dialog that picks columns opens next, and what Windows says about its columns.
@@ -473,7 +480,7 @@ pub fn start(mut s: State) needs { std.Unsafe, Os } fails { winda.sys.ComError }
     winda.accept_tabs(s.hwnd, s.me)
     wire(s)
     fill_nav(mut s)
-    let first = if s.start == "" { HOME.clone() } else { s.start.clone() }
+    let first = if s.start == "" { first_place() } else { s.start.clone() }
     add_tab(mut s, first)
     // A start folder that is gone leaves nothing to show.
     if s.folder == 0 { go(mut s, HOME.clone()) }
@@ -568,7 +575,7 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
         13 => { winda.ui.show(el(s, "AddressBox"), false); winda.ui.show(el(s, "Crumbs"), true) }
         14 => key(mut s, args)
         15 => tab_changed(mut s)
-        16 => add_tab(mut s, HOME.clone())
+        16 => add_tab(mut s, first_place())
         17 => {
             let tab = winda.ui.get(args, winda.api.TAB_VIEW_TAB_CLOSE_REQUESTED_EVENT_ARGS, winda.api.TAB_VIEW_TAB_CLOSE_REQUESTED_EVENT_ARGS_GET_TAB)
             for i in 0..s.tabs.len() { if same(s.tabs[i].el, tab) { close_tab(mut s, i); return } }
@@ -623,6 +630,9 @@ priv fn same(a: u64, b: u64) -> bool needs { std.Unsafe, Os } {
 }
 
 // Tabs
+
+/// Where new tabs and windows open: This PC or the Home page, as in Folder Options.
+priv fn first_place() -> str needs { std.Unsafe, Os } { if winda.shell.setting("LaunchTo", 2) == 1 { COMPUTER.clone() } else { HOME.clone() } }
 
 priv fn add_tab(mut s: State, move place: str) needs { std.Unsafe, Os } {
     let raw = winda.ui.load("<TabViewItem><TabViewItem.IconSource><ImageIconSource/></TabViewItem.IconSource></TabViewItem>") ?? 0
@@ -731,9 +741,29 @@ priv fn has_parent(folder: u64) -> bool needs { std.Unsafe, Os } {
     if winda.shell.parent(folder) is .Some(p) { winda.sys.release(p); true } else { false }
 }
 
+/// The name of a place for the tips, from its path if it is one, since a network folder may take long to open.
+priv fn name_at(place: str) -> str needs { std.Unsafe, Os } {
+    if place.contains(":\\") && !place.ends_with("\\") { let parts = place.split("\\"); return parts[parts.len() - 1].clone() }
+    let item = winda.shell.open(place) ?? 0
+    if item == 0 { return place.clone() }
+    let n = winda.shell.display_name(item)
+    winda.sys.release(item)
+    n
+}
+
 priv fn history(s: State) needs { std.Unsafe, Os } {
     winda.ui.able(el(s, "Back"), s.tabs[s.cur].back.len() > 0 || s.sifts.len() > 0)
     winda.ui.able(el(s, "Forward"), s.tabs[s.cur].fwd.len() > 0)
+    let tab = s.tabs[s.cur]
+    if tab.back.len() > 0 { let n = name_at(tab.back[tab.back.len() - 1]); winda.ui.text(el(s, "BackTip"), t(s, "Back to $n", "Wstecz do: $n")) }
+    if tab.fwd.len() > 0 { let n = name_at(tab.fwd[tab.fwd.len() - 1]); winda.ui.text(el(s, "ForwardTip"), t(s, "Forward to $n", "Dalej do: $n")) }
+    if winda.shell.parent(s.folder) is .Some(p) {
+        let n = winda.shell.display_name(p)
+        winda.sys.release(p)
+        winda.ui.text(el(s, "UpTip"), t(s, "Up to \"$n\" (Alt + Up arrow)", "W górę do „$n” (Alt + Strzałka w górę)"))
+    }
+    let here = winda.shell.display_name(s.folder)
+    winda.ui.text(el(s, "RefreshTip"), t(s, "Refresh \"$here\" (F5)", "Odśwież „$here” (F5)"))
 }
 
 /// Loads a folder into the window. Returns false, and changes nothing, when it cannot be opened.
@@ -848,10 +878,11 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     winda.ui.set_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_PUT_PLACEHOLDER_TEXT, t(s, "Search $name", "Przeszukaj: $name"))
     crumbs(mut s)
     header(s)
-    layout(mut s)
-    fill_list(mut s, true)
+    // Before the list is filled: the shell handles messages while it looks names up, and a row that WinUI announces then is never filled.
     history(s)
     winda.ui.able(el(s, "Up"), has_parent(s.folder))
+    layout(mut s)
+    fill_list(mut s, true)
     mark_nav(s)
     watch(mut s)
     true
@@ -1123,6 +1154,9 @@ priv fn open_filter(s: State) needs { std.Unsafe, Os } {
 }
 
 /// Fills every row that exists on screen again.
+/// Asks for another fill, up to a limit, since a list or row that stays off the screen never gets its parts.
+priv fn again(mut s: State) { if s.redo > 0 { s.redo -= 1; s.redraw = true } }
+
 priv fn refill(mut s: State) needs { std.Unsafe, Os } { place_rows(mut s); for v in views(s) { refill_one(mut s, v) } }
 
 /// Moves the tiles after a change of size. Their names and pictures stay, so a large folder keeps up.
@@ -1156,7 +1190,8 @@ priv fn seat(s: State, container: u64, n: u64) needs { std.Unsafe, Os } {
 
 priv fn refill_one(mut s: State, view: u64) needs { std.Unsafe, Os } {
     let panel = winda.ui.get(view, winda.api.ITEMS_CONTROL, winda.api.ITEMS_CONTROL_GET_ITEMS_PANEL_ROOT)
-    if panel == 0 { return }
+    // A list that was just shown has no panel yet, and a new row no content. The next ticks try again.
+    if panel == 0 { again(mut s); return }
     let kids = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
     let map = winda.sys.cast(view, winda.api.ITEM_CONTAINER_MAPPING) ?? 0
     for i in 0..winda.ui.count(kids) {
@@ -1431,7 +1466,7 @@ priv fn group_by(mut s: State, col: u32) needs { std.Unsafe, Os } {
 
 priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } {
     let r = winda.ui.get(container, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
-    if r == 0 { return }
+    if r == 0 { again(mut s); return }
     if !s.lit_shown { shade(s, container) }
     let item = s.items[n].item
     let img = winda.ui.child(r, 0)
@@ -1998,6 +2033,7 @@ priv fn sifted(mut s: State) needs { std.Unsafe, Os } {
     history(s)
     // New rows get no events while this one runs; the next tick fills them.
     s.redraw = true
+    s.redo = 200
 }
 
 priv fn sift_open(mut s: State, i: u64) needs { std.Unsafe, Os } {
@@ -2169,6 +2205,7 @@ priv fn select(mut s: State, picks: Vec<u64>, jump: bool = true) needs { std.Uns
     winda.sys.release(items)
     // Scrolling makes rows whose events are dropped while this one runs; the next tick fills them.
     s.redraw = true
+    s.redo = 200
 }
 
 /// Gives the keyboard to the first selected row, or to the first one. A WinUI list does not take it itself.
@@ -3351,7 +3388,7 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
         84 => verb(s, "copyaspath")
         85 => { verb(s, "pintohome"); fill_nav(mut s); mark_nav(s) }
         86 => { if shift_down_f10() { s.menu_at = on_screen(s, key_point(s)) }; s.menu_more = down(16); s.classic = 6 }
-        87 => add_tab(mut s, HOME.clone())
+        87 => add_tab(mut s, first_place())
         88 => close_tab(mut s, s.cur)
         89 => edit_address(mut s)
         _ => {}
@@ -4021,6 +4058,7 @@ priv fn shade(s: State, container: u64) needs { std.Unsafe, Os } {
 priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.classic > 1 { s.classic -= 1 }
     if s.rename_at is .Some(_) { rename_fit(mut s) }
+    tip_tick(mut s)
     if s.lit != s.lit_shown { shades(mut s) }
     // The icon list has no scroll viewer until it was on the screen once.
     if mode(s) == LIST && s.tiles_view == 0 {
@@ -4294,12 +4332,12 @@ priv fn box_move(mut s: State, args: u64) needs { std.Unsafe, Os } {
 }
 
 /// Whether a point in the Details view is past the name of an item that isn't selected. File Explorer takes that for empty space.
-priv fn beside(s: State, x: f64, y: f64) -> bool needs { std.Unsafe, Os } {
+priv fn beside(s: State, x: f64, y: f64, any: bool = false) -> bool needs { std.Unsafe, Os } {
     if mode(s) != DETAILS { return false }
     let out = false
     for list in views(s) {
         for c in cells(s, list, el(s, "Files")) {
-            if y >= c.y && y < c.y + c.h && c.item < s.items.len() && !selected(s).contains(c.item) {
+            if y >= c.y && y < c.y + c.h && c.item < s.items.len() && (any || !selected(s).contains(c.item)) {
                 let start = c.x + 26.0 + (if s.boxes { 17.0 } else { 0.0 })
                 out = x > std.num.min(start + widest([s.items[c.item].name.clone()]), c.x + s.cols[0].w)
             }
@@ -4319,8 +4357,10 @@ priv fn grab(mut s: State, args: u64) needs { std.Unsafe, Os } {
         s.grab_file = hit(s, args).is_some()
         s.grab_x = p.0
         s.grab_y = p.1
+        tip_over(mut s, args)
         return
     }
+    tip_shut(mut s)
     if s.grab == 2 { return }
     let dx = p.0 - s.grab_x
     let dy = p.1 - s.grab_y
@@ -4342,6 +4382,54 @@ priv fn grab(mut s: State, args: u64) needs { std.Unsafe, Os } {
     // No tick runs during the drag, so the row gets its focused look now.
     if focus_list(s) { s.lit = true; shades(mut s) }
     if s.drag == 0 { s.drag = winda.shell.data_of(selected_items(s)) ?? 0 }
+}
+
+/// The pointer is over a file. Its tip opens after a rest, and stays where it is until the pointer leaves the file.
+priv fn tip_over(mut s: State, args: u64) needs { std.Unsafe, Os } {
+    let n = if mode(s) == HOME_PAGE { HEAD } else { hit(s, args) ?? HEAD }
+    s.tip_at = pointer_at()
+    if n == s.tip_item && (s.tip_el != 0 || s.tip_in > 0) { return }
+    if s.tip_el != 0 || n != s.tip_item { tip_shut(mut s) }
+    s.tip_item = n
+    // Half a second of ticks
+    s.tip_in = if n < s.items.len() { 12 } else { 0 }
+}
+
+priv fn tip_shut(mut s: State) needs { std.Unsafe, Os } {
+    s.tip_in = 0
+    s.tip_item = HEAD
+    if s.tip_el == 0 { return }
+    winda.ui.set(s.tip_el, winda.api.POPUP, winda.api.POPUP_PUT_IS_OPEN, 0)
+    let kids = winda.ui.get(s.root, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.remove(kids, winda.ui.count(kids) - 1)
+    winda.sys.release(kids)
+    winda.sys.release(s.tip_el)
+    s.tip_el = 0
+}
+
+priv fn tip_tick(mut s: State) needs { std.Unsafe, Os } {
+    if s.tip_in == 0 && s.tip_el == 0 { return }
+    // WinUI tells about each move over the files, so a pointer that is elsewhere has left them.
+    if pointer_at() != s.tip_at || down(1) || down(2) || s.box_on || s.rename_at.is_some() || s.tip_item >= s.items.len() { tip_shut(mut s); return }
+    if s.tip_in == 0 { return }
+    s.tip_in -= 1
+    if s.tip_in > 0 || beside(s, s.grab_x, s.grab_y, true) { return }
+    let text = winda.shell.info_tip(s.items[s.tip_item].item)
+    if text == "" { return }
+    let c = winda.sys.Api.calloc(1, 8)
+    winda.sys.w64(c, s.tip_at)
+    let _ = winda.sys.Api.to_client(s.hwnd, c)
+    let x = std.ffi.MutPtr.from_raw<i32>(c).read().to_f64() / s.scale
+    let y = std.ffi.MutPtr.from_raw<i32>(c + 4).read().to_f64() / s.scale
+    winda.sys.Api.free(c)
+    s.tip_el = winda.ui.load(winda.view.file_tip(text, x, y + 20.0, s.dark)) ?? 0
+    if s.tip_el == 0 { return }
+    let e = winda.sys.cast(s.tip_el, winda.api.UI_ELEMENT) ?? 0
+    let kids = winda.ui.get(s.root, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.append(kids, e)
+    winda.sys.release(kids)
+    winda.sys.release(e)
+    winda.ui.set(s.tip_el, winda.api.POPUP, winda.api.POPUP_PUT_IS_OPEN, 1)
 }
 
 /// Stretches the box to a point and selects what it touches.

@@ -106,7 +106,7 @@ priv fn labelled(icon: str, label: str, chevron: bool) -> str {
 }
 
 priv fn nav_button(name: str, glyph: str, tip: str) -> str {
-    "<Button x:Name=\"$name\" Style=\"{StaticResource Cmd}\" Width=\"32\" Height=\"32\" Margin=\"8,0\" ToolTipService.ToolTip=\"$tip\" AutomationProperties.Name=\"$tip\"><FontIcon Glyph=\"&#x$glyph;\" FontSize=\"12\"/></Button>"
+    "<Button x:Name=\"$name\" Style=\"{StaticResource Cmd}\" Width=\"32\" Height=\"32\" Margin=\"8,0\" AutomationProperties.Name=\"$tip\"><ToolTipService.ToolTip><TextBlock x:Name=\"${name}Tip\" Text=\"$tip\"/></ToolTipService.ToolTip><FontIcon Glyph=\"&#x$glyph;\" FontSize=\"12\"/></Button>"
 }
 
 pub fn separator() -> str { "<Border Width=\"1\" Height=\"32\" Background=\"{ThemeResource DividerStrokeColorDefaultBrush}\" Margin=\"0\"/>" }
@@ -138,17 +138,17 @@ pub fn window(pl: bool, dark: bool) -> str {
     let fwd = nav_button("Forward", "E72A", tr(pl, "Forward (Alt + Right arrow)", "Dalej (Alt + Strzałka w prawo)"))
     let up = nav_button("Up", "E74A", tr(pl, "Up (Alt + Up arrow)", "W górę (Alt + Strzałka w górę)"))
     let refresh = nav_button("Refresh", "E72C", tr(pl, "Refresh (F5)", "Odśwież (F5)"))
-    let new = cmd("New", tr(pl, "New", "Nowy"), labelled(icon("windows.newitem", dark), tr(pl, "New", "Nowy"), true), "93", "6,0,4,0")
-    let cut = cmd("Cut", tr(pl, "Cut (Ctrl + X)", "Wytnij (Ctrl + X)"), icon("windows.cut", dark), "40", "6,0,8,0")
-    let copy = cmd("Copy", tr(pl, "Copy (Ctrl + C)", "Kopiuj (Ctrl + C)"), icon("windows.copy", dark), "40", "0,0,8,0")
-    let paste = cmd("Paste", tr(pl, "Paste (Ctrl + V)", "Wklej (Ctrl + V)"), icon("windows.paste", dark), "40", "0,0,8,0")
-    let rename = cmd("Rename", tr(pl, "Rename (F2)", "Zmień nazwę (F2)"), icon("windows.rename", dark), "40", "0,0,8,0")
+    let new = cmd("New", tr(pl, "Create a new item in the current location.", "Utwórz nowy element w bieżącej lokalizacji."), labelled(icon("windows.newitem", dark), tr(pl, "New", "Nowy"), true), "93", "6,0,4,0")
+    let cut = cmd("Cut", tr(pl, "Cut", "Wytnij"), icon("windows.cut", dark), "40", "6,0,8,0")
+    let copy = cmd("Copy", tr(pl, "Copy", "Kopiuj"), icon("windows.copy", dark), "40", "0,0,8,0")
+    let paste = cmd("Paste", tr(pl, "Paste", "Wklej"), icon("windows.paste", dark), "40", "0,0,8,0")
+    let rename = cmd("Rename", tr(pl, "Rename", "Zmień nazwę"), icon("windows.rename", dark), "40", "0,0,8,0")
     let share = cmd("Share", tr(pl, "Share", "Udostępnij"), icon("Windows.ModernShare", dark), "40", "0,0,8,0")
-    let delete = cmd("Delete", tr(pl, "Delete (Delete)", "Usuń (Delete)"), icon("windows.recycle", dark), "40", "0,0,6,0")
-    let sort = cmd("Sort", tr(pl, "Sort and group options", "Opcje sortowania i grupowania"), labelled(icon("SortBy", dark), tr(pl, "Sort", "Sortuj"), true), "94", "4,0")
-    let view = cmd("View", tr(pl, "Layout and view options", "Opcje układu i widoku"), labelled(icon("windows.iconsize.details", dark), tr(pl, "View", "Wyświetl"), true), "110", "0,0,2,0")
+    let delete = cmd("Delete", tr(pl, "Delete", "Usuń"), icon("windows.recycle", dark), "40", "0,0,6,0")
+    let sort = cmd("Sort", tr(pl, "Sort and group options.", "Opcje sortowania i grupowania."), labelled(icon("SortBy", dark), tr(pl, "Sort", "Sortuj"), true), "94", "4,0")
+    let view = cmd("View", tr(pl, "Layout and view options.", "Opcje układu i widoku."), labelled(icon("windows.iconsize.details", dark), tr(pl, "View", "Wyświetl"), true), "110", "0,0,2,0")
     let filter = cmd("Filter", tr(pl, "Filter", "Filtr"), labelled(icon("SearchFilter", dark), tr(pl, "Filter", "Filtr"), true), "86", "0,0,2,0")
-    let more = cmd("More", tr(pl, "See more", "Więcej opcji"), "<FontIcon Glyph=\"&#xE712;\" FontSize=\"20\" Margin=\"4,1,0,-1\"/>", "48", "0")
+    let more = cmd("More", tr(pl, "See more", "Zobacz więcej"), "<FontIcon Glyph=\"&#xE712;\" FontSize=\"20\" Margin=\"4,1,0,-1\"/>", "48", "0")
     let preview = cmd("Preview", tr(pl, "Preview pane (Alt + P)", "Okienko podglądu (Alt + P)"), labelled(icon("windows.readingpane", dark), tr(pl, "Preview", "Podgląd"), false), "93", "0,0,10,0")
     let line = separator()
     let line2 = line.replace("<Border", "<Border x:Name=\"Line2\"")
@@ -351,6 +351,16 @@ priv fn chevron(line: str, top: u64, dark: bool) -> str {
 }
 
 /// The filters of a column: its title in a frame and the menu, on a layer that takes every press outside them.
+/// The tip of a file, at a point of the window.
+pub fn file_tip(text: str, x: f64, y: f64, dark: bool) -> str {
+    let lines = std.text.join([winda.ui.esc(l) for l in text.split("\n")], "<LineBreak/>")
+    """
+    <Popup Grid.RowSpan="9" Grid.ColumnSpan="9" ShouldConstrainToRootBounds="False" HorizontalOffset="$x" VerticalOffset="$y">
+    <Border IsHitTestVisible="False" CornerRadius="4" Padding="7,6,4,7" Background="${if dark { "#2D2D2D" } else { "#F9F9F9" }}"><TextBlock FontFamily="Segoe UI" FontSize="12" LineHeight="15" LineStackingStrategy="BlockLineHeight" Foreground="${if dark { "#FFFFFF" } else { "#1A1A1A" }}">$lines</TextBlock></Border>
+    </Popup>
+    """
+}
+
 pub fn sift_menu(text: str, w: f64, left: u64, box_at: u64, names: Vec<str>, ticks: Vec<bool>, at: u64, wide: f64, lines: u64, over: bool, dark: bool) -> str {
     // A menu that reaches past the bottom needs its own window.
     let open = if over { "<Popup x:Name=\"Over\" ShouldConstrainToRootBounds=\"False\">" } else { "" }
