@@ -3002,6 +3002,14 @@ priv fn pointer_at() -> u64 needs { std.Unsafe, Os } {
 
 priv fn context(mut s: State, args: u64) needs { std.Unsafe, Os } {
     let under: Option<u64> = if args == 0 { .None } else { hit(s, args) }
+    if under.is_some() {
+        let files = winda.sys.cast(el(s, "Files"), winda.api.UI_ELEMENT) ?? 0
+        let a = winda.sys.cast(args, winda.api.RIGHT_TAPPED_ROUTED_EVENT_ARGS) ?? 0
+        let p = pair(winda.sys.get1(a, winda.api.RIGHT_TAPPED_ROUTED_EVENT_ARGS_GET_POSITION, files) ?? 0)
+        winda.sys.release(a)
+        winda.sys.release(files)
+        if beside(s, p.0, p.1) { under = .None }
+    }
     if args == 0 {
         // Opened with the keyboard: the selection stays.
     } else if under is .Some(n) {
@@ -4258,7 +4266,11 @@ priv fn pointer(s: State, args: u64) -> (f64, f64, bool) needs { std.Unsafe, Os 
 priv fn box_start(mut s: State, args: u64) needs { std.Unsafe, Os } {
     if hit(s, args).is_some() { return }
     let p = pointer(s, args)
-    if !p.2 { return }
+    if p.2 { box_from(mut s, args, p.0, p.1) }
+}
+
+/// Starts a box at a point.
+priv fn box_from(mut s: State, args: u64, x: f64, y: f64) needs { std.Unsafe, Os } {
     s.box_keep = if down(17) { selected(s) } else { [] }
     let sel = selected(s)
     if sel.len() > 0 { s.last_on = sel[0] }
@@ -4266,8 +4278,8 @@ priv fn box_start(mut s: State, args: u64) needs { std.Unsafe, Os } {
     // WinUI takes the keyboard away from the list after this press, so the next tick gives it back.
     s.focus = true
     s.box_on = true
-    s.box_x = p.0
-    s.box_y = p.1
+    s.box_x = x
+    s.box_y = y
     let a = winda.ui.get(args, winda.api.POINTER_ROUTED_EVENT_ARGS, winda.api.POINTER_ROUTED_EVENT_ARGS_GET_POINTER)
     let files = winda.sys.cast(el(s, "Files"), winda.api.UI_ELEMENT) ?? 0
     let _ = winda.sys.get1(files, winda.api.UI_ELEMENT_CAPTURE_POINTER, a) ?? 0
@@ -4279,6 +4291,22 @@ priv fn box_move(mut s: State, args: u64) needs { std.Unsafe, Os } {
     if !s.box_on { grab(mut s, args); return }
     let p = pointer(s, args)
     box_to(mut s, p.0, p.1)
+}
+
+/// Whether a point in the Details view is past the name of an item that isn't selected. File Explorer takes that for empty space.
+priv fn beside(s: State, x: f64, y: f64) -> bool needs { std.Unsafe, Os } {
+    if mode(s) != DETAILS { return false }
+    let out = false
+    for list in views(s) {
+        for c in cells(s, list, el(s, "Files")) {
+            if y >= c.y && y < c.y + c.h && c.item < s.items.len() && !selected(s).contains(c.item) {
+                let start = c.x + 26.0 + (if s.boxes { 17.0 } else { 0.0 })
+                out = x > std.num.min(start + widest([s.items[c.item].name.clone()]), c.x + s.cols[0].w)
+            }
+            winda.sys.release(c.el)
+        }
+    }
+    out
 }
 
 /// Starts the shell's drag once a file is pulled 4 pixels away, so other programs get real files.
@@ -4299,6 +4327,7 @@ priv fn grab(mut s: State, args: u64) needs { std.Unsafe, Os } {
     if dx * dx < 16.0 && dy * dy < 16.0 { return }
     s.grab = 2
     if !s.grab_file { return }
+    if down(1) && beside(s, s.grab_x, s.grab_y) { box_from(mut s, args, s.grab_x, s.grab_y); box_to(mut s, p.0, p.1); return }
     // A fast pull is over another row by its first event, so the file is the one under the place of the press.
     let n = HEAD
     for list in views(s) {
@@ -4310,6 +4339,8 @@ priv fn grab(mut s: State, args: u64) needs { std.Unsafe, Os } {
     if n >= s.items.len() { return }
     // A file dragged without a click first is not selected yet. File Explorer selects it.
     if !selected(s).contains(n) { select(mut s, [n]); selection_changed(mut s) }
+    // No tick runs during the drag, so the row gets its focused look now.
+    if focus_list(s) { s.lit = true; shades(mut s) }
     if s.drag == 0 { s.drag = winda.shell.data_of(selected_items(s)) ?? 0 }
 }
 
@@ -4383,7 +4414,7 @@ priv fn underlay(row: u64, color: str) needs { std.Unsafe, Os } {
 /// Marks the row that a drop would go to, and takes over its element.
 priv fn drop_mark(mut s: State, row: u64) needs { std.Unsafe, Os } {
     underlay(s.drop_row, "Transparent")
-    underlay(row, if s.dark { "#4D4D4D" } else { "#CDE8FF" })
+    underlay(row, if s.dark { "#3D3D3D" } else { "#CDE8FF" })
     winda.sys.release(s.drop_row)
     s.drop_row = row
 }
