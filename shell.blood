@@ -253,6 +253,7 @@ pub fn cols_message(hwnd: u64, msg: u32, w: u64, l: u64) -> u64 needs { std.Unsa
     if msg == 0x110 {
         let _ = winda.sys.Api.window_keep(hwnd, 16, l)
         if winda.sys.r64(l + 8) != 0 { dark_dialog(hwnd, list) }
+        bare_list(hwnd, list)
         // LVS_EX_CHECKBOXES, then one column as wide as the list.
         let _ = ask(list, 0x1036, 4, 4)
         let c = winda.sys.Api.calloc(1, 64)
@@ -276,8 +277,9 @@ pub fn cols_message(hwnd: u64, msg: u32, w: u64, l: u64) -> u64 needs { std.Unsa
         return winda.sys.r64(b + 16)
     }
     // WM_ERASEBKGND
-    if msg == 0x14 && winda.sys.r64(b + 16) != 0 {
-        paint(w, 0, 0, 4000, 4000, 0x202020)
+    if msg == 0x14 {
+        let dark = winda.sys.r64(b + 16) != 0
+        paint(w, 0, 0, 4000, 4000, if dark { 0x202020 } else { 0xF0F0F0 })
         // Where the template has the divider.
         let area = winda.sys.Api.calloc(1, 16)
         winda.sys.w32(area, 7)
@@ -288,8 +290,8 @@ pub fn cols_message(hwnd: u64, msg: u32, w: u64, l: u64) -> u64 needs { std.Unsa
         let y = winda.sys.r32(area + 4)
         let right = winda.sys.r32(area + 8) - 1
         winda.sys.Api.free(area)
-        paint(w, x, y, right, y + 1, 0x404040)
-        paint(w, x, y + 1, right, y + 2, 0x191919)
+        paint(w, x, y, right, y + 1, if dark { 0x404040 } else { 0xBCBCBC })
+        paint(w, x, y + 1, right, y + 2, if dark { 0x191919 } else { 0xFFFFFF })
         let box = winda.sys.Api.calloc(1, 16)
         let _ = winda.sys.Api.window_box(list, box)
         let wide = winda.sys.r32(box + 8) - winda.sys.r32(box) + 4
@@ -298,9 +300,9 @@ pub fn cols_message(hwnd: u64, msg: u32, w: u64, l: u64) -> u64 needs { std.Unsa
         let left = winda.sys.r32(box) - 2
         let top = winda.sys.r32(box + 4) - 2
         winda.sys.Api.free(box)
-        paint(w, left, top, left + wide, top + high, 0x9B9B9B)
-        paint(w, left + 1, top + 1, left + wide - 1, top + high - 1, 0x191919)
-        for p in [(left, top), (left + wide - 1, top), (left, top + high - 1), (left + wide - 1, top + high - 1)] { paint(w, p.0, p.1, p.0 + 1, p.1 + 1, 0x777777) }
+        paint(w, left, top, left + wide, top + high, if dark { 0x9B9B9B } else { 0xD2D2D2 })
+        paint(w, left + 1, top + 1, left + wide - 1, top + high - 1, if dark { 0x191919 } else { 0xFFFFFF })
+        for p in [(left, top), (left + wide - 1, top), (left, top + high - 1), (left + wide - 1, top + high - 1)] { paint(w, p.0, p.1, p.0 + 1, p.1 + 1, if dark { 0x777777 } else { 0xDBDBDB }) }
         return 1
     }
     if winda.sys.r64(b + 24) == 0 { return 0 }
@@ -417,14 +419,24 @@ priv fn dark_dialog(hwnd: u64, list: u64) needs { std.Unsafe, winda.sys.Api, win
     while x != 0 {
         if allow != 0 { let _ = winda.sys.Com.c2(allow, x, 1) }
         let _ = winda.sys.Api.window_theme(x, if x == list { lines } else if x == winda.sys.Api.dialog_item(hwnd, WIDTH_ID) { field } else { plain }, 0)
-        // The divider is a white etched line. It is hidden, and the background draws a dark one.
-        if winda.sys.Api.window_data(x, -16) & 0x1F == 0x10 { let _ = winda.sys.Api.window_place(x, 0, 0, 0, 0, 0, 0x97) }
         x = winda.sys.Api.window_next(x, 2)
     }
     winda.sys.Api.free(lines)
     winda.sys.Api.free(field)
     winda.sys.Api.free(plain)
-    // The theme draws the frame of the list in the light colour, so the background draws it instead.
+    let _ = ask(list, 0x1001, 0, 0x191919)
+    let _ = ask(list, 0x1026, 0, 0x191919)
+    let _ = ask(list, 0x1024, 0, 0xFFFFFF)
+}
+
+/// The theme draws a darker frame around the list than in File Explorer, so the background draws it instead.
+priv fn bare_list(hwnd: u64, list: u64) needs { std.Unsafe, winda.sys.Api } {
+    // The etched divider is hidden for the same reason. GW_CHILD, then GW_HWNDNEXT.
+    let line = winda.sys.Api.window_next(hwnd, 5)
+    while line != 0 {
+        if winda.sys.Api.window_data(line, -16) & 0x1F == 0x10 { let _ = winda.sys.Api.window_place(line, 0, 0, 0, 0, 0, 0x97) }
+        line = winda.sys.Api.window_next(line, 2)
+    }
     let box = winda.sys.Api.calloc(1, 16)
     let _ = winda.sys.Api.window_box(list, box)
     let w = winda.sys.r32(box + 8) - winda.sys.r32(box)
@@ -435,9 +447,6 @@ priv fn dark_dialog(hwnd: u64, list: u64) needs { std.Unsafe, winda.sys.Api, win
     // Its inside stays where it was: SWP_NOZORDER, SWP_NOACTIVATE and SWP_FRAMECHANGED.
     let _ = winda.sys.Api.window_place(list, 0, winda.sys.r32(box).to_i32() + 2, winda.sys.r32(box + 4).to_i32() + 2, w.to_i32() - 4, h.to_i32() - 4, 0x34)
     winda.sys.Api.free(box)
-    let _ = ask(list, 0x1001, 0, 0x191919)
-    let _ = ask(list, 0x1026, 0, 0x191919)
-    let _ = ask(list, 0x1024, 0, 0xFFFFFF)
 }
 
 /// The view that File Explorer saved for a folder. `mode` is a FOLDERLOGICALVIEWMODE: 1 details, 2 tiles, 3 icons, 4 list, 5 content.
