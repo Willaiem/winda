@@ -2450,7 +2450,7 @@ priv fn extract(mut s: State) needs { std.Unsafe, Os } {
     if zip == "" { return }
     let item = winda.shell.open(zip) ?? 0
     if item == 0 { return }
-    let _ = winda.shell.run([item], "extract", s.hwnd) ?? ()
+    let _ = winda.shell.extract(item, s.hwnd) ?? ()
     winda.sys.release(item)
 }
 

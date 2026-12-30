@@ -72,6 +72,7 @@ pub shareable extern service Api {
     fn window_top(hwnd: u64, how: u32) -> u64 = "GetAncestor"
     fn window_lives(hwnd: u64) -> i32 = "IsWindow"
     fn window_front(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn front_allow(process: u32) -> i32 = "AllowSetForegroundWindow"
     fn mark_set(hwnd: u64, name: u64, v: u64) -> i32 = "SetPropW"
     fn mark_get(hwnd: u64, name: u64) -> u64 = "GetPropW"
     fn send(hwnd: u64, msg: u32, w: u64, l: u64, flags: u32, ms: u32, out: u64) -> u64 = "SendMessageTimeoutW"
@@ -170,6 +171,7 @@ pub shareable extern service Com {
     @indirect fn c4(f: u64, a: u64, b: u64, c: u64, d: u64) -> i32
     @indirect fn c5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32
     @indirect fn c6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> i32
+    @indirect fn c7(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> i32
     @indirect fn cd(f: u64, a: u64, x: f64) -> i32
     @indirect fn cdc(f: u64, a: u64, x: f64, b: u64) -> i32
 }

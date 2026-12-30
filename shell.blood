@@ -1213,6 +1213,85 @@ pub fn run(items: Vec<u64>, verb: str, hwnd: u64, shift: bool = false) needs { s
     }
 }
 
+/// Extracts a ZIP with the wizard of the running File Explorer, so that a tool which restyles File Explorer restyles it too.
+/// When that File Explorer can't be reached, the wizard opens in this program.
+pub fn extract(item: u64, hwnd: u64) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    if !(explorer_extract(path(item)) ?? false) { run([item], "extract", hwnd)? }
+}
+
+priv fn explorer_extract(zip: str) -> bool needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
+    let name = zip.split("\\")
+    if name.len() < 2 { return false }
+    let file = name[name.len() - 1].clone()
+    // A file in the root of a drive keeps the backslash of its folder.
+    let end = zip.len() - file.len()
+    let folder = if end == 3 { zip[0..3].clone() } else { zip[0..end - 1].clone() }
+    // IShellWindows of the running shell
+    let c = winda.sys.guid("9ba05972-f6a8-11cf-a442-00a0c90a8f39")
+    let g = winda.sys.guid("85cb6900-4d95-11cf-960c-0080c7f4ee85")
+    // The found object and window, then three VARIANTs.
+    let cell = winda.sys.Api.calloc(1, 96)
+    defer winda.sys.Api.free(cell)
+    let hr = winda.sys.Api.co_create(c, 0, 4, g, cell)
+    winda.sys.Api.free(g)
+    winda.sys.Api.free(c)
+    winda.sys.ok(hr, 2020)?
+    let windows = winda.sys.r64(cell)
+    defer winda.sys.release(windows)
+    winda.sys.w64(cell, 0)
+    // FindWindowSW: SWC_DESKTOP and SWFO_NEEDDISPATCH
+    winda.sys.ok(winda.sys.Com.c7(winda.sys.slot(windows, 15), windows, cell + 24, cell + 48, 8, cell + 8, 1, cell), 2021)?
+    let found = winda.sys.r64(cell)
+    if found == 0 { return false }
+    defer winda.sys.release(found)
+    let browser = winda.sys.cast(found, "eab22ac1-30c1-11cf-a7eb-0000c05bae0b")?
+    defer winda.sys.release(browser)
+    // Document of IWebBrowser, then Application of IShellFolderViewDual
+    let doc = winda.sys.get(browser, 18)?
+    if doc == 0 { return false }
+    defer winda.sys.release(doc)
+    let view = winda.sys.cast(doc, "e7a1af80-4d96-11cf-960c-0080c7f4ee85")?
+    defer winda.sys.release(view)
+    let app = winda.sys.get(view, 7)?
+    if app == 0 { return false }
+    defer winda.sys.release(app)
+    let shell = winda.sys.cast(app, "d8f015c0-c278-11ce-a49e-444553540000")?
+    defer winda.sys.release(shell)
+    // A VARIANT with a VT_BSTR
+    let text = bstr(folder)
+    defer winda.sys.Api.free(text - 8)
+    winda.sys.w16(cell + 72, 8)
+    winda.sys.w64(cell + 80, text)
+    // NameSpace, then ParseName of Folder
+    let dir = winda.sys.get1(shell, 9, cell + 72)?
+    if dir == 0 { return false }
+    defer winda.sys.release(dir)
+    let leaf = bstr(file)
+    defer winda.sys.Api.free(leaf - 8)
+    let it = winda.sys.get1(dir, 12, leaf)?
+    if it == 0 { return false }
+    defer winda.sys.release(it)
+    // The wizard may come to the front. ASFW_ANY
+    let _ = winda.sys.Api.front_allow(0xFFFFFFFF)
+    let verb = bstr("extract")
+    defer winda.sys.Api.free(verb - 8)
+    winda.sys.w64(cell + 80, verb)
+    // InvokeVerb of FolderItem
+    winda.sys.put(it, 23, cell + 72)?
+    true
+}
+
+/// Text as a BSTR, whose length in bytes is right before it. The caller frees the block, which starts 8 bytes earlier.
+priv fn bstr(s: str) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let w = winda.sys.wide(s)
+    let n = winda.sys.Api.wide_len(w).to_u64() * 2
+    let p = winda.sys.Api.calloc(n + 10, 1)
+    winda.sys.w32(p + 4, n.to_u32())
+    let _ = winda.sys.Api.copy(p + 8, w, n)
+    winda.sys.Api.free(w)
+    p + 8
+}
+
 priv fn drop_popup(p: u64) needs { winda.sys.Api } { let _ = winda.sys.Api.popup_free(p) }
 
 /// Whether File Explorer opens the classic menu on a right click: with the known registry switch, and on a PC where UAC is off.
@@ -1343,7 +1422,9 @@ pub fn classic_menu(folder: u64, items: Vec<u64>, extra: Vec<Extra>, rename: u64
     let _ = winda.sys.Api.hook_off(hwnd, proc, 1)
     if id == 0 { return 0 }
     if id >= 0x8000 { return id - 0x8000 }
-    if verb_of(menu, id - 1) == "rename" { return rename }
+    let verb = verb_of(menu, id - 1)
+    if verb == "rename" { return rename }
+    if verb == "extract" && items.len() == 1 { extract(items[0], hwnd)?; return 0 }
     invoke(menu, id - 1, hwnd, false)?
     0
 }
