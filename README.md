@@ -24,19 +24,24 @@ These can't be fixed with the parts that WinUI offers:
 These are open:
 
 - At the far end of the list view, File Explorer leaves space so that the last page starts with a whole column.
-- File Explorer remembers whether the navigation pane and the side pane are open. winda opens every window with the navigation pane and without a side pane.
-- With both side panes closed, File Explorer's toolbar button names the pane that was open last. A new winda window names the preview pane.
 - The preview pane draws no shadow under a picture.
 - The scroll bar of a long filter menu shows only while the pointer is on it.
 - The extraction wizard is light in the dark theme. It is dark in a File Explorer that StartAllBack changes.
+- The "..." menu is 6 pixels wider on the left.
+- In the light theme the classic menu has a flat background and darker arrows. File Explorer's lets a little of the window behind it through. A toolbar button also doesn't stay grey while its menu is open.
+- A click on the check box in the column header moves the focus frame to the first item, and a click on empty space hides the frame. File Explorer leaves it where it was.
+- A tab that was dragged to a new place stays grey after the drop.
+- The tips of the buttons that add and close a tab name no shortcut or a different one.
+- Without the compact view, File Explorer scrolls the navigation pane to the open folder. winda doesn't.
+- At 150% scaling the rows of the Details view are 2 physical pixels higher than in File Explorer, because it rounds the height of the column header up.
 
 These are not compared yet:
 
-- The classic menus, the filter menus and the dialog that picks columns in the light theme
-- Display scaling above 100%
-- Shift and Ctrl with the arrow keys in the list view, and page keys in a list view with groups
+- The dialog that picks columns in the light theme, and check boxes on the Home page
+- Display scaling other than 100% and 150%
+- Page keys in a list view with groups
 - What "Restore all items" and "Empty Recycle Bin" ask before they start. winda passes both to Windows' shell.
-- Turning hidden files or extensions on and off in File Explorer itself. winda saves both with the shell function `SHGetSetSettings`, and the compact view in the registry value that Windows declares for it.
+- Whether File Explorer windows that are already open follow a change of the Show menu in winda. New ones do.
 
 winda was compared on a PC with StartAllBack, which changes File Explorer. The classic right-click menu is matched to the one that StartAllBack draws, not to the one of plain Windows 11.
 
@@ -69,4 +74,4 @@ Run the checks with `blood check` and `blood test`.
 
 `tools/gen-api.sh` reads `vendor/winrt-api.txt`, which `tools/winmd-dump.ps1` makes from the `.winmd` files of the Windows App SDK packages.
 
-`tools/mouse.ps1`, `tools/compare.ps1`, `tools/keys.ps1` and `tools/between.ps1` use the real mouse and keyboard. The other tests run on a hidden desktop.
+`tools/real.ps1` plays the same steps in winda or File Explorer and takes screenshots. It, `tools/mouse.ps1`, `tools/compare.ps1`, `tools/keys.ps1` and `tools/between.ps1` use the real mouse and keyboard. The other tests run on a hidden desktop.
