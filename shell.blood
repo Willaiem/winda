@@ -1088,7 +1088,7 @@ pub fn zip(items: Vec<u64>) needs { std.Unsafe, winda.sys.Api, winda.sys.Com } f
 }
 
 /// One entry of the shell's "New" menu.
-pub struct NewItem { pub id: u64, pub text: str }
+pub struct NewItem { pub id: u64, pub text: str, pub picture: Option<Picture> }
 
 /// The shell's "New" menu for a folder. The caller releases it.
 pub fn new_menu(folder: u64) -> u64 needs { std.Unsafe, winda.sys.Api, winda.sys.Com } fails { winda.sys.ComError } {
@@ -1128,14 +1128,17 @@ pub fn new_items(menu: u64, mut pop: u64) -> Vec<NewItem> needs { std.Unsafe, wi
     winda.sys.Api.free(cell)
     let n = winda.sys.Api.popup_count(sub)
     for i in 0..std.num.max(n, 0).to_u64() {
-        // Type, id and text.
-        winda.sys.w32(info + 4, 0x142)
+        // Type, id, data, text and picture.
+        winda.sys.w32(info + 4, 0x1E2)
         winda.sys.w64(info + 56, text)
         winda.sys.w32(info + 64, 260)
         winda.sys.w16(text, 0)
         let _ = winda.sys.Api.popup_item(sub, i.to_u32(), 1, info)
         let line = winda.sys.r32(info + 8) & 0x800 != 0
-        out.push(NewItem { id: winda.sys.r32(info + 16).to_u64(), text: if line { "" } else { winda.sys.text(text) } })
+        // Small numbers and -1 stand for pictures that the menu draws by itself.
+        let bmp = winda.sys.r64(info + 72)
+        let picture: Option<Picture> = if !line && bmp > 32 && bmp != 0xFFFFFFFFFFFFFFFF { .Some(copy_pixels(bmp)) } else { .None }
+        out.push(NewItem { id: winda.sys.r32(info + 16).to_u64(), text: if line { "" } else { winda.sys.text(text) }, picture })
     }
     winda.sys.Api.free(text)
     winda.sys.Api.free(info)
@@ -1609,9 +1612,25 @@ pub fn local(utc: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
     v
 }
 
+const ADVANCED: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+const PANES: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\DetailsPane"
+
+/// One of Windows' own texts, such as the hover text of a command. `file` is a DLL.
+pub fn windows_text(file: str, id: u64) -> str needs { std.Unsafe, winda.sys.Api } {
+    let n = winda.sys.wide("@$file,-$id")
+    let c = winda.sys.Api.calloc(1024, 2)
+    let r = winda.sys.Api.text_of(n, c, 1023, 0)
+    let v = if r == 0 { winda.sys.text(c) } else { "" }
+    winda.sys.Api.free(c)
+    winda.sys.Api.free(n)
+    v
+}
+
 /// A number from File Explorer's own settings.
-pub fn setting(name: str, otherwise: u32) -> u32 needs { std.Unsafe, winda.sys.Api } {
-    let path = winda.sys.wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced")
+pub fn setting(name: str, otherwise: u32) -> u32 needs { std.Unsafe, winda.sys.Api } { number(ADVANCED, name, otherwise) }
+
+priv fn number(key: str, name: str, otherwise: u32) -> u32 needs { std.Unsafe, winda.sys.Api } {
+    let path = winda.sys.wide(key)
     let n = winda.sys.wide(name)
     let c = winda.sys.Api.calloc(1, 8)
     winda.sys.w32(c + 4, 4)
@@ -1624,18 +1643,54 @@ pub fn setting(name: str, otherwise: u32) -> u32 needs { std.Unsafe, winda.sys.A
     v
 }
 
-/// The side pane that is open in File Explorer: 1 for the preview, 2 for the details, 0 for none.
-/// The value holds a number for the details and one for the preview, and each is 1 when open and 2 when closed.
-pub fn open_pane() -> u64 needs { std.Unsafe, winda.sys.Api } {
-    let path = winda.sys.wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Modules\\GlobalSettings\\DetailsContainer")
-    let n = winda.sys.wide("DetailsContainer")
-    let c = winda.sys.Api.calloc(1, 16)
-    winda.sys.w32(c + 8, 8)
+const MODULES: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Modules\\GlobalSettings\\"
+
+/// The numbers in one of File Explorer's binary values, or nothing when there is no such value.
+priv fn numbers(sub: str, name: str, count: u64) -> Vec<u32> needs { std.Unsafe, winda.sys.Api } {
+    let path = winda.sys.wide("$MODULES$sub")
+    let n = winda.sys.wide(name)
+    let c = winda.sys.Api.calloc(count + 1, 4)
+    winda.sys.w32(c + count * 4, (count * 4).to_u32())
     // RRF_RT_REG_BINARY
-    let r = winda.sys.Api.reg_value(0xFFFFFFFF80000001, path, n, 8, 0, c, c + 8)
-    let v: u64 = if r != 0 { 0 } else if winda.sys.r32(c) == 1 { 2 } else if winda.sys.r32(c + 4) == 1 { 1 } else { 0 }
+    let r = winda.sys.Api.reg_value(0xFFFFFFFF80000001, path, n, 8, 0, c, c + count * 4)
+    let v: Vec<u32> = []
+    if r == 0 { for i in 0..count { v.push(winda.sys.r32(c + i * 4)) } }
     for p in [c, n, path] { winda.sys.Api.free(p) }
     v
+}
+
+priv fn save_numbers(sub: str, name: str, v: Vec<u32>) needs { std.Unsafe, winda.sys.Api } {
+    let path = winda.sys.wide("$MODULES$sub")
+    let n = winda.sys.wide(name)
+    let c = winda.sys.Api.calloc(v.len(), 4)
+    for i in 0..v.len() { winda.sys.w32(c + i * 4, v[i]) }
+    let _ = winda.sys.Api.reg_set(0xFFFFFFFF80000001, path, n, 3, c, (v.len() * 4).to_u32())
+    for p in [c, n, path] { winda.sys.Api.free(p) }
+}
+
+/// The side pane that is open in File Explorer and the one that was open last: 1 for the preview, 2 for the details, 0 for none.
+/// Explorer keeps a number for the details and one for the preview, and each is 1 when open and 2 when closed.
+pub fn side_pane() -> (u64, u64) needs { std.Unsafe, winda.sys.Api } {
+    let v = numbers("DetailsContainer", "DetailsContainer", 2)
+    let open: u64 = if v.len() < 2 { 0 } else if v[0] == 1 { 2 } else if v[1] == 1 { 1 } else { 0 }
+    (open, if open != 0 { open } else if number(PANES, "PaneState", 1) == 0 { 2 } else { 1 })
+}
+
+pub fn save_side_pane(open: u64, last: u64) needs { std.Unsafe, winda.sys.Api } {
+    save_numbers("DetailsContainer", "DetailsContainer", [if open == 2 { 1 } else { 2 }, if open == 1 { 1 } else { 2 }])
+    save_number(PANES, "PaneState", if last == 2 { 0 } else { 1 })
+}
+
+/// Width of the navigation pane with its edge, and whether it is shown.
+pub fn nav_pane() -> (u32, bool) needs { std.Unsafe, winda.sys.Api } {
+    let v = numbers("Sizer", "PageSpaceControlSizer", 4)
+    if v.len() < 4 || v[0] < 34 || v[0] > 4000 { return (160, true) }
+    (v[0], v[2] != 0)
+}
+
+/// `whole` is the width of the window's content, which File Explorer keeps next to the width of the pane.
+pub fn save_nav_pane(wide: u32, shown: bool, whole: u32) needs { std.Unsafe, winda.sys.Api } {
+    save_numbers("Sizer", "PageSpaceControlSizer", [wide, 0, if shown { 1 } else { 0 }, whole])
 }
 
 /// Lets a menu answer a window message. `look` comes from [[winda.menu.open]]. False leaves the message to the window.
@@ -1784,8 +1839,10 @@ pub fn save_shown(hidden: bool, endings: bool) needs { std.Unsafe, winda.sys.Api
 }
 
 /// Saves one of the numbers that `setting` reads.
-pub fn save_setting(name: str, v: u32) needs { std.Unsafe, winda.sys.Api } {
-    let path = winda.sys.wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced")
+pub fn save_setting(name: str, v: u32) needs { std.Unsafe, winda.sys.Api } { save_number(ADVANCED, name, v) }
+
+priv fn save_number(key: str, name: str, v: u32) needs { std.Unsafe, winda.sys.Api } {
+    let path = winda.sys.wide(key)
     let n = winda.sys.wide(name)
     let c = winda.sys.Api.calloc(1, 4)
     winda.sys.w32(c, v)

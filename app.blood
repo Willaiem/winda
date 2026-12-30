@@ -111,6 +111,9 @@ const UNDO: u64 = 143
 const PREVIEW_PANE: u64 = 151
 const REDO: u64 = 144
 const DETAILS_PANE: u64 = 145
+const OPEN_DETAILS: u64 = 167
+const OPEN_PREVIEW: u64 = 168
+const CHECK_BOXES: u64 = 169
 const WALLPAPER: u64 = 146
 const EXTRACT: u64 = 155
 const NET_OPEN: u64 = 156
@@ -152,7 +155,7 @@ const BIN: str = "::{645FF040-5081-101B-9F08-00AA002F954E}"
 const ROOT: str = "shell:Desktop"
 const HOME_PAGE: u64 = 8
 /// File Explorer opens the menus of the command row 7 pixels lower than WinUI does by itself.
-const DROP: str = "<MenuFlyout.MenuFlyoutPresenterStyle><Style TargetType=\"MenuFlyoutPresenter\" BasedOn=\"{StaticResource DefaultMenuFlyoutPresenterStyle}\"><Setter Property=\"Margin\" Value=\"0,7,0,0\"/></Style></MenuFlyout.MenuFlyoutPresenterStyle>"
+const DROP: str = "<!--drop-->"
 const DRIVES: u64 = 9
 
 struct Tab { place: str, back: Vec<str>, fwd: Vec<str>, el: u64 }
@@ -226,6 +229,8 @@ pub struct State {
     thumb_in: u64 = 0
     new_menu: u64 = 0
     new_pop: u64 = 0
+    /// The pictures of those entries. The menu takes them over.
+    new_art: Vec<u64> = []
     new_ids: Vec<u64> = []
     nav_hover: bool = false
     icons: Map<u64, u64> = Map.new()
@@ -236,6 +241,8 @@ pub struct State {
     hidden: bool = false
     nav_on: bool = true
     nav_w: f64 = 158.0
+    /// Whether items show check boxes.
+    boxes: bool = false
     compact: bool = false
     endings: bool = true
     rename_at: Option<u64> = .None
@@ -338,6 +345,8 @@ pub struct State {
     col_facts: Map<u32, (str, bool, f64)> = Map.new()
     /// Ticks until the new column widths are saved, so that a drag saves once.
     save_in: u64 = 0
+    /// Ticks until the width of the navigation pane is saved.
+    nav_save: u64 = 0
     search_todo: Vec<u64> = []
     subfolders: Vec<str> = []
 }
@@ -426,14 +435,20 @@ pub fn start(mut s: State) needs { std.Unsafe, Os } fails { winda.sys.ComError }
     s.scale = winda.sys.Api.window_dpi(s.hwnd).to_f64() / 96.0
     s.list = el(s, "List")
     s.hidden = winda.shell.setting("Hidden", 2) == 1
+    s.boxes = winda.shell.setting("AutoCheckSelect", 0) == 1
     s.compact = winda.shell.setting("UseCompactMode", 0) == 1
     s.endings = winda.shell.setting("HideFileExt", 1) == 0
     s.tiles = el(s, "Tiles")
     s.nav_el = el(s, "Nav")
     s.quick = el(s, "Quick")
     s.home_files = el(s, "HomeFiles")
-    let last = winda.shell.open_pane()
-    if last != 0 { s.pane_last = last; set_pane(mut s, 0) }
+    let side = winda.shell.side_pane()
+    s.pane_last = side.1
+    show_pane(mut s, 0)
+    let nav = winda.shell.nav_pane()
+    s.nav_w = nav.0.to_f64() - 2.0
+    s.nav_on = nav.1
+    show_nav(s)
     s.tabs_el = el(s, "Tabs")
     winda.sys.put(s.win, winda.api.WINDOW_SET_TITLE_BAR, winda.sys.cast(el(s, "Drag"), winda.api.UI_ELEMENT)?)?
     let app_win = winda.ui.get(s.win, winda.api.WINDOW2, winda.api.WINDOW2_GET_APP_WINDOW)
@@ -450,6 +465,7 @@ pub fn start(mut s: State) needs { std.Unsafe, Os } fails { winda.sys.ComError }
     add_tab(mut s, first)
     // A start folder that is gone leaves nothing to show.
     if s.folder == 0 { go(mut s, HOME.clone()) }
+    if side.0 != 0 { show_pane(mut s, side.0) }
     winda.sys.call(s.win, winda.api.WINDOW_ACTIVATE)?
 }
 
@@ -556,6 +572,7 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
             let w = winda.ui.get_f(s.nav_el, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) + 4.0
             s.nav_w = std.num.max(w + d, 32.0)
             grid_width(c, s.nav_w)
+            s.nav_save = 10
         }
         22 => search(mut s)
         23 => rename_key(mut s, args)
@@ -2562,7 +2579,7 @@ priv fn mark_nav(s: State) needs { std.Unsafe, Os } {
 // Menus
 
 /// Opens a XAML menu under `target`. The n-th command in it raises `ev` with `ids[n]`.
-priv fn menu(s: State, xaml: str, ids: Vec<u64>, ev: u64, target: u64, first_icon: u64 = 0) needs { std.Unsafe, Os } {
+priv fn menu(s: State, xaml: str, ids: Vec<u64>, ev: u64, target: u64, first_icon: u64 = 0, art: Vec<u64> = []) needs { std.Unsafe, Os } {
     let m = winda.ui.load(xaml) ?? 0
     if m == 0 { return }
     let items = winda.ui.get(m, winda.api.MENU_FLYOUT, winda.api.MENU_FLYOUT_GET_ITEMS)
@@ -2570,20 +2587,29 @@ priv fn menu(s: State, xaml: str, ids: Vec<u64>, ev: u64, target: u64, first_ico
     hook(s, items, ids, ev, mut next)
     if first_icon != 0 && winda.shell.stock_picture(first_icon, (16.0 * s.scale).to_u32()) is .Some(p) {
         let src = winda.ui.image_source(p)
-        let ic = winda.ui.load("<ImageIcon/>") ?? 0
-        winda.ui.set(ic, winda.api.IMAGE_ICON, winda.api.IMAGE_ICON_PUT_SOURCE, src)
-        let base = winda.sys.cast(ic, winda.api.ICON_ELEMENT) ?? 0
-        let one = winda.ui.at(items, 0)
-        winda.ui.set(one, winda.api.MENU_FLYOUT_ITEM, winda.api.MENU_FLYOUT_ITEM_PUT_ICON, base)
-        winda.sys.release(one)
-        winda.sys.release(base)
-        winda.sys.release(ic)
+        entry_icon(items, 0, src)
         winda.sys.release(src)
     }
+    for i in 0..art.len() { if art[i] != 0 { entry_icon(items, i, art[i]); winda.sys.release(art[i]) } }
     winda.sys.release(items)
-    let fe = winda.sys.cast(target, winda.api.FRAMEWORK_ELEMENT) ?? 0
-    winda.ui.set(m, winda.api.FLYOUT_BASE, winda.api.FLYOUT_BASE_SHOW_AT, fe)
-    winda.sys.release(fe)
+    let fe = winda.api.FRAMEWORK_ELEMENT
+    if xaml.contains(DROP) || xaml.contains("<!--near-->") {
+        // A margin on the menu would move its submenus as well, so the menu opens at an unseen box that reaches lower than the button.
+        let near = !xaml.contains(DROP)
+        let anchor = el(s, "Anchor")
+        let at = place_in(s, target, s.root)
+        winda.ui.width(anchor, winda.ui.get_f(target, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) + (if near { 5.0 } else { 0.0 }))
+        winda.ui.set_f(anchor, fe, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, winda.ui.get_f(target, fe, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT) + (if near { 3.0 } else { 7.0 }))
+        margins(anchor, at.0, at.1, 0.0)
+        winda.ui.call(s.root, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+        let f = winda.sys.cast(anchor, fe) ?? 0
+        winda.ui.set(m, winda.api.FLYOUT_BASE, winda.api.FLYOUT_BASE_SHOW_AT, f)
+        winda.sys.release(f)
+    } else {
+        let f = winda.sys.cast(target, fe) ?? 0
+        winda.ui.set(m, winda.api.FLYOUT_BASE, winda.api.FLYOUT_BASE_SHOW_AT, f)
+        winda.sys.release(f)
+    }
     winda.sys.release(m)
 }
 
@@ -2615,10 +2641,41 @@ priv fn icon_source(s: State, name: str) -> str {
     winda.view.icon(name, s.dark).replace("<Image Width=\"16\" Height=\"16\">", "").replace("Image.Source>", "ImageIcon.Source>").replace("</Image>", "")
 }
 
-priv fn check(label: str, on: bool) -> str { "<ToggleMenuFlyoutItem Padding=\"11,4,11,5\" Text=\"$label\" IsChecked=\"${if on { "True" } else { "False" }}\"/>" }
+priv fn check(s: State, label: str, name: str, on: bool) -> str {
+    "<ToggleMenuFlyoutItem Padding=\"11,4,11,5\" Text=\"$label\" IsChecked=\"${if on { "True" } else { "False" }}\"><ToggleMenuFlyoutItem.Icon><ImageIcon>${icon_source(s, name)}</ImageIcon></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>"
+}
 
 priv fn radio(label: str, group: str, on: bool) -> str {
     "<RadioMenuFlyoutItem Padding=\"11,4,11,5\" Text=\"$label\" GroupName=\"$group\" IsChecked=\"${if on { "True" } else { "False" }}\"/>"
+}
+
+priv fn entry_icon(items: u64, i: u64, src: u64) needs { std.Unsafe, Os } {
+    let ic = winda.ui.load("<ImageIcon/>") ?? 0
+    winda.ui.set(ic, winda.api.IMAGE_ICON, winda.api.IMAGE_ICON_PUT_SOURCE, src)
+    let base = winda.sys.cast(ic, winda.api.ICON_ELEMENT) ?? 0
+    let one = winda.ui.at(items, i)
+    winda.ui.set(one, winda.api.MENU_FLYOUT_ITEM, winda.api.MENU_FLYOUT_ITEM_PUT_ICON, base)
+    for p in [one, base, ic] { winda.sys.release(p) }
+}
+
+/// Adds File Explorer's hover texts to the entries that have one.
+priv fn with_tips(s: State, xaml: str) -> str needs { std.Unsafe, Os } {
+    let all: Vec<(str, str, str, u64)> = [
+        ("dir", t(s, "Ascending", "Rosnąco"), "", 37469), ("dir", t(s, "Descending", "Malejąco"), "", 37471), ("gdir", t(s, "Ascending", "Rosnąco"), "", 37579), ("gdir", t(s, "Descending", "Malejąco"), "", 37581),
+        ("", t(s, "Navigation pane", "Okienko nawigacji"), "", 31422), ("", t(s, "Compact view", "Widok kompaktowy"), "Windows.UI.FileExplorer.dll", 51809), ("", t(s, "Item check boxes", "Pola wyboru elementów"), "", 37589),
+        ("", t(s, "File name extensions", "Rozszerzenia nazw plików"), "", 37571), ("", t(s, "Hidden items", "Ukryte elementy"), "", 37573), ("", t(s, "Undo", "Cofnij"), "", 31262), ("", t(s, "Redo", "Ponów"), "", 31265),
+        ("", t(s, "Select all", "Zaznacz wszystko"), "", 31277), ("", t(s, "Select none", "Nie zaznaczaj nic"), "", 37379), ("", t(s, "Invert selection", "Odwróć zaznaczenie"), "", 37381),
+        ("", t(s, "Properties", "Właściwości"), "", 31260), ("", t(s, "Options", "Opcje"), "", 31449),
+    ]
+    let x = xaml.clone()
+    for a in all {
+        let mark = if a.0 == "" { "Text=\"${a.1}\"" } else { "Text=\"${a.1}\" GroupName=\"${a.0}\"" }
+        if !x.contains(mark) { continue }
+        let tip = winda.shell.windows_text(if a.2 == "" { "shell32.dll" } else { a.2 }, a.3)
+        if tip != "" { x = x.replace(mark, "$mark ToolTipService.ToolTip=\"${winda.ui.esc(tip)}\"") }
+    }
+    let pin = "Text=\"${t(s, "Pin to Quick access", "Przypnij do widoku Szybki dostęp")}\""
+    x.replace(pin, "$pin ToolTipService.ToolTip=\"${t(s, "Pin folder to Quick access.", "Przypnij folder do paska Szybki dostęp.")}\"")
 }
 
 /// The New menu lists what the shell offers for this folder: every registered file type.
@@ -2628,11 +2685,13 @@ priv fn new_list(mut s: State) -> (str, Vec<u64>) needs { std.Unsafe, Os } {
     s.new_ids = []
     if s.new_menu == 0 { return ("", []) }
     let x = "<MenuFlyout Placement=\"BottomEdgeAlignedLeft\">$DROP"
+    s.new_art = []
     for e in winda.shell.new_items(s.new_menu, mut s.new_pop) {
-        if e.text == "" { x.push("<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>"); continue }
-        let first = s.new_ids.len() == 0
-        x.push(mi(s, winda.ui.esc(e.text.replace("&", "")), if s.look_of == LIBRARIES { "" } else if first { "newfolder" } else { "" }))
+        // Explorer's menu has no dividers.
+        if e.text == "" { continue }
+        x.push(mi(s, winda.ui.esc(e.text.replace("&", "")), ""))
         s.new_ids.push(e.id)
+        s.new_art.push(if e.picture is .Some(p) { winda.ui.image_source(p) } else { 0 })
     }
     x.push("</MenuFlyout>")
     let ids: Vec<u64> = [NEW_ITEM + i for i in 0..s.new_ids.len()]
@@ -2641,7 +2700,7 @@ priv fn new_list(mut s: State) -> (str, Vec<u64>) needs { std.Unsafe, Os } {
 
 priv fn open_new(mut s: State) needs { std.Unsafe, Os } {
     let m = new_list(mut s)
-    menu(s, m.0, m.1, EV_ACT, el(s, "New"), if s.look_of == LIBRARIES { 1001 } else { 0 })
+    menu(s, m.0, m.1, EV_ACT, el(s, "New"), if s.look_of == LIBRARIES { 1001 } else { 0 }, if s.look_of == LIBRARIES { [] } else { s.new_art.clone() })
 }
 
 priv fn sort_list(s: State) -> (str, Vec<u64>) {
@@ -2677,7 +2736,7 @@ priv fn sort_body(s: State) -> (str, Vec<u64>) needs { std.Unsafe, Os } {
 
 priv fn open_sort(s: State) needs { std.Unsafe, Os } {
     let b = sort_body(s)
-    menu(s, "<MenuFlyout Placement=\"Bottom\">$DROP${b.0}</MenuFlyout>", b.1, EV_ACT, el(s, "Sort"))
+    menu(s, with_tips(s, "<MenuFlyout Placement=\"Bottom\">$DROP${b.0}</MenuFlyout>"), b.1, EV_ACT, el(s, "Sort"))
 }
 
 /// The columns to sort or group by. The rare ones are under More when sorting.
@@ -2715,24 +2774,26 @@ priv fn view_body(s: State) -> (str, Vec<u64>) needs { std.Unsafe, Os } {
     let ids = m.1.clone()
     x.push("<MenuFlyoutSeparator Padding=\"-4,1,-4,1\"/><RadioMenuFlyoutItem Padding=\"11,4,11,5\" Text=\"${t(s, "Details pane", "Okienko szczegółów")}\" GroupName=\"pane\" IsChecked=\"${if s.pane_last == 2 { "True" } else { "False" }}\"><RadioMenuFlyoutItem.Icon><ImageIcon>${icon_source(s, "windows.previewpane")}</ImageIcon></RadioMenuFlyoutItem.Icon></RadioMenuFlyoutItem><RadioMenuFlyoutItem Padding=\"11,4,11,5\" Text=\"${t(s, "Preview pane", "Okienko podglądu")}\" GroupName=\"pane\" IsChecked=\"${if s.pane_last == 1 { "True" } else { "False" }}\"><RadioMenuFlyoutItem.Icon><ImageIcon>${icon_source(s, "windows.readingpane")}</ImageIcon></RadioMenuFlyoutItem.Icon></RadioMenuFlyoutItem>")
     x.push("<MenuFlyoutSeparator Padding=\"-4,1,-4,1\"/><MenuFlyoutSubItem Padding=\"11,4,11,5\" Text=\"${t(s, "Show", "Pokaż")}\">")
-    x.push(check(t(s, "Navigation pane", "Okienko nawigacji"), s.nav_on))
-    x.push(check(t(s, "Compact view", "Widok kompaktowy"), s.compact))
-    x.push(check(t(s, "File name extensions", "Rozszerzenia nazw plików"), s.endings))
-    x.push(check(t(s, "Hidden items", "Ukryte elementy"), s.hidden))
+    let line = "<MenuFlyoutSeparator Padding=\"-4,1,-4,1\"/>"
+    x.push(check(s, t(s, "Navigation pane", "Okienko nawigacji"), "windows.navpane", s.nav_on))
+    x.push(line)
+    x.push(check(s, t(s, "Compact view", "Widok kompaktowy"), "windows.compactmode", s.compact))
+    x.push(line)
+    x.push(check(s, t(s, "Item check boxes", "Pola wyboru elementów"), "windows.selectioncheckboxes", s.boxes))
+    x.push(check(s, t(s, "File name extensions", "Rozszerzenia nazw plików"), "windows.showfileextensions", s.endings))
+    x.push(check(s, t(s, "Hidden items", "Ukryte elementy"), "windows.showhiddenfiles", s.hidden))
     x.push("</MenuFlyoutSubItem>")
-    ids.push(DETAILS_PANE)
-    ids.push(PREVIEW_PANE)
-    for id in [SHOW_NAV, COMPACT, SHOW_EXTENSIONS, SHOW_HIDDEN] { ids.push(id) }
+    for id in [OPEN_DETAILS, OPEN_PREVIEW, SHOW_NAV, COMPACT, CHECK_BOXES, SHOW_EXTENSIONS, SHOW_HIDDEN] { ids.push(id) }
     (x, ids)
 }
 
 priv fn open_view(s: State) needs { std.Unsafe, Os } {
     let b = view_body(s)
-    menu(s, "<MenuFlyout Placement=\"Bottom\">$DROP${b.0}</MenuFlyout>", b.1, EV_ACT, el(s, "View"))
+    menu(s, with_tips(s, "<MenuFlyout Placement=\"Bottom\">$DROP${b.0}</MenuFlyout>"), b.1, EV_ACT, el(s, "View"))
 }
 
 priv fn open_more(s: State) needs { std.Unsafe, Os } {
-    let x = "<MenuFlyout Placement=\"BottomEdgeAlignedRight\">${DROP.replace("0,7,0,0", "0,4,0,0")}"
+    let x = "<MenuFlyout Placement=\"BottomEdgeAlignedRight\"><!--near--><MenuFlyout.MenuFlyoutPresenterStyle><Style TargetType=\"MenuFlyoutPresenter\" BasedOn=\"{StaticResource DefaultMenuFlyoutPresenterStyle}\"><Setter Property=\"Padding\" Value=\"0,3,0,4\"/></Style></MenuFlyout.MenuFlyoutPresenterStyle>"
     let ids: Vec<u64> = []
     let b = bar(s)
     let bin = s.look_of == BIN
@@ -2779,7 +2840,9 @@ priv fn open_more(s: State) needs { std.Unsafe, Os } {
     if winda.shell.path(s.folder) != "" { x.push("${mi(s, t(s, "Pin to Quick access", "Przypnij do widoku Szybki dostęp"), "windows.pintohome")}<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>"); ids.push(PIN_HERE) }
     x.push("${mi(s, t(s, "Select all", "Zaznacz wszystko"), "windows.selectall")}${mi(s, t(s, "Select none", "Nie zaznaczaj nic"), "windows.selectnone")}${mi(s, t(s, "Invert selection", "Odwróć zaznaczenie"), "windows.invertselection")}<MenuFlyoutSeparator Padding=\"-4,4,-4,4\"/>${mi(s, t(s, "Properties", "Właściwości"), "windows.properties")}${mi(s, t(s, "Options", "Opcje"), "windows.folderoptions")}</MenuFlyout>")
     for id in [SELECT_ALL, SELECT_NONE, INVERT, PROPERTIES, OPTIONS] { ids.push(id) }
-    menu(s, x, ids, EV_ACT, el(s, "More"))
+    // Explorer builds this menu from other parts, which have more space above a line.
+    x = x.replace("Padding=\"-4,4,-4,4\"", "Padding=\"-4,5,-4,3\"")
+    menu(s, with_tips(s, x), ids, EV_ACT, el(s, "More"))
 }
 
 /// The menu of "..." in the address bar: the folders that did not fit, the nearest one first.
@@ -2945,6 +3008,7 @@ priv fn context(mut s: State, args: u64) needs { std.Unsafe, Os } {
                 if subs.get_cloned(ids[next]) is .Some(m) {
                     let fly = winda.ui.get(c, winda.api.BUTTON, winda.api.BUTTON_GET_FLYOUT)
                     let items = winda.ui.get(fly, winda.api.MENU_FLYOUT, winda.api.MENU_FLYOUT_GET_ITEMS)
+                    if ids[next] == NEW_SUB { for k in 0..s.new_art.len() { if s.new_art[k] != 0 { entry_icon(items, k, s.new_art[k]); winda.sys.release(s.new_art[k]) } }; s.new_art = [] }
                     let k: u64 = 0
                     hook(s, items, m.1, EV_ACT, mut k)
                     winda.sys.release(items)
@@ -3026,6 +3090,11 @@ priv fn key_point(s: State) -> u64 needs { std.Unsafe, Os } {
             winda.sys.release(c.el)
         }
     }
+    point(x, y)
+}
+
+/// A Windows.Foundation.Point in one number, the way it is passed by value.
+priv fn point(x: f64, y: f64) -> u64 needs { std.Unsafe, Os } {
     let b = winda.sys.Api.calloc(1, 8)
     std.ffi.MutPtr.from_raw<f32>(b).write(x.to_f32())
     std.ffi.MutPtr.from_raw<f32>(b + 4).write(y.to_f32())
@@ -3039,6 +3108,12 @@ priv fn show_at(s: State, flyout: u64, args: u64) needs { std.Unsafe, Os } {
     let target = winda.sys.cast(files, winda.api.UI_ELEMENT) ?? 0
     let a = if args == 0 { 0 } else { winda.sys.cast(args, winda.api.RIGHT_TAPPED_ROUTED_EVENT_ARGS) ?? 0 }
     let at = if a == 0 { key_point(s) } else { winda.sys.get1(a, winda.api.RIGHT_TAPPED_ROUTED_EVENT_ARGS_GET_POSITION, target) ?? 0 }
+    show_by(flyout, files, at)
+    for p in [a, target, files] { winda.sys.release(p) }
+}
+
+/// Opens a flyout with its corner at a point of an element.
+priv fn show_by(flyout: u64, target: u64, at: u64) needs { std.Unsafe, Os } {
     let values = winda.sys.factory("Windows.Foundation.PropertyValue", winda.api.PROPERTY_VALUE_STATICS) ?? 0
     let boxed = winda.sys.get1(values, winda.api.PROPERTY_VALUE_STATICS_CREATE_POINT, at) ?? 0
     // IReference<Point>
@@ -3047,9 +3122,9 @@ priv fn show_at(s: State, flyout: u64, args: u64) needs { std.Unsafe, Os } {
     winda.ui.set(o, winda.api.FLYOUT_SHOW_OPTIONS, winda.api.FLYOUT_SHOW_OPTIONS_PUT_POSITION, point)
     winda.ui.set(o, winda.api.FLYOUT_SHOW_OPTIONS, winda.api.FLYOUT_SHOW_OPTIONS_PUT_PLACEMENT, 7)
     let fb = winda.sys.cast(flyout, winda.api.FLYOUT_BASE) ?? 0
-    let dep = winda.sys.cast(files, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? target
+    let dep = winda.sys.cast(target, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
     let _ = winda.sys.Com.c3(winda.sys.slot(fb, winda.api.FLYOUT_BASE_SHOW_AT_WITH_OPTIONS), fb, dep, o)
-    for p in [fb, o, point, boxed, values, a, target, files] { winda.sys.release(p) }
+    for p in [dep, fb, o, point, boxed, values] { winda.sys.release(p) }
 }
 
 // Commands
@@ -3128,6 +3203,9 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
         15 => { let p = if s.pane == 0 { s.pane_last } else { 0 }; set_pane(mut s, p) }
         145 => { let p: u64 = if s.pane == 2 { 0 } else { 2 }; set_pane(mut s, p) }
         151 => { let p: u64 = if s.pane == 1 { 0 } else { 1 }; set_pane(mut s, p) }
+        // The menu opens a pane and never closes it.
+        167 => set_pane(mut s, 2)
+        168 => set_pane(mut s, 1)
         140 => group_by(mut s, 0)
         141 => { s.group_desc = false; resort(mut s) }
         142 => { s.group_desc = true; resort(mut s) }
@@ -3150,7 +3228,8 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
         21 => create(mut s, t(s, "New Text Document.txt", "Nowy Dokument tekstowy.txt"), false)
         50 => { s.desc = false; resort(mut s) }
         51 => { s.desc = true; resort(mut s) }
-        152 => { s.nav_on = !s.nav_on; grid_width(el(s, "NavColumn"), if s.nav_on { s.nav_w } else { 0.0 }); winda.ui.show(s.nav_el, s.nav_on) }
+        152 => { s.nav_on = !s.nav_on; show_nav(s); save_nav(s) }
+        169 => { s.boxes = !s.boxes; winda.shell.save_setting("AutoCheckSelect", if s.boxes { 1 } else { 0 }); fill_list(mut s, false) }
         153 => { s.compact = !s.compact; winda.shell.save_setting("UseCompactMode", if s.compact { 1 } else { 0 }); fill_list(mut s, false) }
         154 => { s.endings = !s.endings; winda.shell.save_shown(s.hidden, s.endings); cut_names(mut s); refill(mut s) }
         70 => { s.hidden = !s.hidden; winda.shell.save_shown(s.hidden, s.endings); reload(mut s) }
@@ -3818,6 +3897,7 @@ priv fn watch(mut s: State) needs { std.Unsafe, Os } {
 priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.classic > 1 { s.classic -= 1 }
     if s.rename_at is .Some(_) { rename_fit(mut s) }
+    if s.nav_save > 0 { s.nav_save -= 1; if s.nav_save == 0 { save_nav(s) } }
     if s.save_in > 0 { s.save_in -= 1; if s.save_in == 0 { save_look(s) } }
     follow(mut s)
     list_thumb(mut s)
@@ -3866,7 +3946,23 @@ priv fn thumbnail(mut s: State, i: u64) needs { std.Unsafe, Os } {
 }
 
 /// Opens the preview (1) or the details (2) at the side; 0 closes it.
+priv fn show_nav(s: State) needs { std.Unsafe, Os } {
+    grid_width(el(s, "NavColumn"), if s.nav_on { s.nav_w } else { 0.0 })
+    grid_width(el(s, "NavEdge"), if s.nav_on { 2.0 } else { 0.0 })
+    winda.ui.show(s.nav_el, s.nav_on)
+}
+
+priv fn save_nav(s: State) needs { std.Unsafe, Os } {
+    let whole = winda.ui.get_f(el(s, "Content"), winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH)
+    winda.shell.save_nav_pane((s.nav_w + 2.0).to_u64().to_u32(), s.nav_on, whole.to_u64().to_u32())
+}
+
 priv fn set_pane(mut s: State, p: u64) needs { std.Unsafe, Os } {
+    show_pane(mut s, p)
+    winda.shell.save_side_pane(s.pane, s.pane_last)
+}
+
+priv fn show_pane(mut s: State, p: u64) needs { std.Unsafe, Os } {
     s.pane = p
     if p != 0 { s.pane_last = p }
     let label = winda.ui.load(winda.view.pane_label(s.pane_last == 2, s.pl, s.dark)) ?? 0

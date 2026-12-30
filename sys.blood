@@ -73,6 +73,7 @@ pub shareable extern service Api {
     fn mark_get(hwnd: u64, name: u64) -> u64 = "GetPropW"
     fn send(hwnd: u64, msg: u32, w: u64, l: u64, flags: u32, ms: u32, out: u64) -> u64 = "SendMessageTimeoutW"
     fn shell_settings(state: u64, mask: u32, set: i32) = "SHGetSetSettings"
+    fn text_of(name: u64, out: u64, n: u32, res: u64) -> i32 = "SHLoadIndirectString"
     fn reg_set(root: u64, sub: u64, name: u64, kind: u32, data: u64, n: u32) -> i32 = "RegSetKeyValueW"
     fn post(hwnd: u64, msg: u32, w: u64, l: u64) -> i32 = "PostMessageW"
     fn on_crash(first: u32, f: u64) -> u64 = "AddVectoredExceptionHandler"
