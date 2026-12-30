@@ -29,7 +29,7 @@ These are open:
 - The extraction wizard is light in the dark theme. It is dark in a File Explorer that StartAllBack changes.
 - The "..." menu is 6 pixels wider on the left.
 - In the light theme the classic menu has a flat background and darker arrows. File Explorer's lets a little of the window behind it through. A toolbar button also doesn't stay grey while its menu is open.
-- A tab that was dragged keeps the look of a pressed tab. winda now puts a new tab in its place after the drop, but this was not tried with a mouse yet.
+- A tab that is dragged out becomes a window of its own when it is let go. File Explorer opens that window during the drag. In winda this was not tried with a mouse yet.
 - In a very low window, the navigation pane scrolls to the open folder but stops one row earlier than in File Explorer.
 - At 150% scaling the rows of the Details view are 2 physical pixels higher than in File Explorer, because it rounds the height of the column header up.
 
