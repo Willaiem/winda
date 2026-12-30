@@ -203,6 +203,9 @@ pub struct State {
     list: u64 = 0
     tiles: u64 = 0
     nav_el: u64 = 0
+    nav_view: u64 = 0
+    /// Set when a folder was opened, until its row in the navigation pane is in view.
+    nav_seek: bool = false
     tabs_el: u64 = 0
     quick: u64 = 0
     home_files: u64 = 0
@@ -231,6 +234,15 @@ pub struct State {
     tiles_bar: u64 = 0
     list_across: u64 = 0
     list_deep: u64 = 1
+    /// The empty space after the last column.
+    list_free: f64 = 0.0
+    /// The columns of the list view: the first row, the number of rows, and the left and right edge.
+    list_cols: Vec<(u64, u64, f64, f64)> = []
+    /// The column at the left edge, and where the list was scrolled to on the last tick.
+    list_first: u64 = 0
+    list_seen: f64 = 0.0
+    /// The ticks for which the list stays at `list_first`.
+    list_hold: u64 = 0
     thumb_in: u64 = 0
     new_menu: u64 = 0
     new_pop: u64 = 0
@@ -901,6 +913,7 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     layout(mut s)
     fill_list(mut s, true)
     mark_nav(s)
+    s.nav_seek = true
     watch(mut s)
     true
 }
@@ -1301,10 +1314,14 @@ priv fn list_groups(mut s: State) -> bool needs { std.Unsafe, Os } {
         s.list_off = Vec.filled(s.items.len(), 0.0)
         s.list_own = Vec.filled(s.items.len(), 80.0)
         s.group_wide = []
+        s.list_cols = []
         s.list_w = 0.0
+        let rows: u64 = 0
         s.list_across = 0
         s.list_deep = deep
         let sum: f64 = 0.0
+        // The width of the last column.
+        let end_w: f64 = 0.0
         for g in 0..parts.len() {
             let x: f64 = 0.0
             let at: u64 = 0
@@ -1315,12 +1332,16 @@ priv fn list_groups(mut s: State) -> bool needs { std.Unsafe, Os } {
                 for i in at..end { long = std.num.max(long, s.name_w[parts[g][i]]) }
                 for i in at..end { s.list_off[parts[g][i]] = x; s.list_own[parts[g][i]] = long + if s.boxes { 81.0 } else { 66.0 } }
                 // The next group starts closer than the next column.
-                x += long + (if end == n && s.groups.len() > 0 { 57.0 } else { 66.0 }) + if s.boxes { 15.0 } else { 0.0 }
+                end_w = long + (if end == n && s.groups.len() > 0 { 57.0 } else { 66.0 }) + if s.boxes { 15.0 } else { 0.0 }
+                s.list_cols.push((rows + at, end - at, sum + x + 14.0, sum + x + long + if s.boxes { 85.0 } else { 70.0 }))
+                x += end_w
                 at = end
             }
             let wide = if s.groups.len() > 0 { std.num.max(heads[g], x) } else { x }
             s.group_wide.push(wide)
             sum += wide
+            end_w += wide - x
+            rows += n
             let across = std.num.max((n + deep - 1) / deep, 1)
             s.list_across += across
             let cell = (wide / across.to_f64()).to_u64().to_f64()
@@ -1329,9 +1350,24 @@ priv fn list_groups(mut s: State) -> bool needs { std.Unsafe, Os } {
         for part in parts { for i in 0..part.len() { s.list_off[part[i]] = s.list_off[part[i]] - (i / deep).to_f64() * s.list_w } }
         // 2 is Hidden and 3 is Visible. An automatic bar would change the rows, and the rows would change the bar.
         list_bar(mut s, if sum <= room { 2 } else { 3 })
+        // The last column can be scrolled to the left edge.
+        s.list_free = if sum <= room { 0.0 } else { std.num.max(sum - end_w + room + 14.0 - (if s.groups.len() > 0 { sum } else { s.list_across.to_f64() * s.list_w }), 0.0) }
         if sum <= room { break }
     }
+    tile_padding(s)
     was_w != s.list_w || was_off != s.list_off || was_own != s.list_own
+}
+
+/// Sets the empty edges of the icon views. Columns that scroll sideways need no room at the bottom, but some after the last one.
+priv fn tile_padding(s: State) needs { std.Unsafe, Os } {
+    let list = mode(s) == LIST
+    let c = winda.sys.Api.calloc(4, 8)
+    std.ffi.MutPtr.from_raw<f64>(c).write(14.0)
+    std.ffi.MutPtr.from_raw<f64>(c + 8).write(5.0)
+    std.ffi.MutPtr.from_raw<f64>(c + 16).write(if list { s.list_free } else { 0.0 })
+    std.ffi.MutPtr.from_raw<f64>(c + 24).write(if list { 0.0 } else { 24.0 })
+    winda.ui.set(s.tiles, winda.api.CONTROL, winda.api.CONTROL_PUT_PADDING, c)
+    winda.sys.Api.free(c)
 }
 
 /// Says how the icon views scroll sideways. Only the list does, so 0 turns it off.
@@ -1934,13 +1970,7 @@ priv fn layout(mut s: State) needs { std.Unsafe, Os } {
         let flow = winda.ui.load("<ItemsPanelTemplate>${if m == CONTENT { "<ItemsStackPanel Margin=\"0,2,0,0\"/>" } else if uneven(s) { "<Grid HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Margin=\"${match m { 0 => "-1", 1 => "-4", _ => "-2" }},0,0,0\"/>" } else if m == LIST { "<ItemsWrapGrid Orientation=\"Vertical\"/>" } else { "<ItemsWrapGrid Orientation=\"Horizontal\" GroupPadding=\"0,0,0,2\" Margin=\"${match m { 0 => "-1", 1 => "-4", 2 => "-2", _ => "0" }},0,0,0\"/>" }}</ItemsPanelTemplate>") ?? 0
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEMS_PANEL, flow)
         winda.sys.release(flow)
-        // Columns that scroll sideways need no room at the bottom.
-        let c = winda.sys.Api.calloc(4, 8)
-        std.ffi.MutPtr.from_raw<f64>(c).write(14.0)
-        std.ffi.MutPtr.from_raw<f64>(c + 8).write(5.0)
-        std.ffi.MutPtr.from_raw<f64>(c + 24).write(if m == LIST { 0.0 } else { 24.0 })
-        winda.ui.set(s.tiles, winda.api.CONTROL, winda.api.CONTROL_PUT_PADDING, c)
-        winda.sys.Api.free(c)
+        tile_padding(s)
         if m != LIST { list_bar(mut s, 0) }
     }
     let on_brush = if s.dark { "#343434" } else { "#E6F3FF" }
@@ -2719,6 +2749,25 @@ priv fn mark_nav(s: State) needs { std.Unsafe, Os } {
     // A folder that is not in the tree, such as Documents, belongs to Home.
     if best == 0xFFFFFFFF { best = 0 }
     winda.ui.set(s.nav_el, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, best)
+}
+
+/// Scrolls the navigation pane to the row of the open folder. Like File Explorer, it puts a whole row at the top and leaves a row and a half below the open folder, or a row above it.
+priv fn nav_show(mut s: State) needs { std.Unsafe, Os } {
+    if s.nav_view == 0 { s.nav_view = winda.ui.inner(s.nav_el) }
+    if s.nav_view == 0 { return }
+    let sv = winda.api.SCROLL_VIEWER
+    let page = winda.ui.get_f(s.nav_view, sv, winda.api.SCROLL_VIEWER_GET_VIEWPORT_HEIGHT)
+    if page <= 0.0 { return }
+    s.nav_seek = false
+    let i = winda.ui.get(s.nav_el, winda.api.SELECTOR, winda.api.SELECTOR_GET_SELECTED_INDEX) & 0xFFFFFFFF
+    if i >= s.nav.len() { return }
+    let tall = if s.compact { 24.0 } else { 32.0 }
+    let at = winda.ui.get_f(s.nav_view, sv, winda.api.SCROLL_VIEWER_GET_VERTICAL_OFFSET)
+    let top = i.to_f64() * tall
+    // The pane starts 4 pixels above the list.
+    let edge = if at > 0.0 { 4.0 } else { 0.0 }
+    let to = if top + tall > at + page { (((top + 2.5 * tall - page - 4.0) / tall).ceil()) * tall + 4.0 } else if top + edge < at { std.num.max(top - tall, 0.0) + (if i > 1 { 4.0 } else { 0.0 }) } else { return }
+    winda.ui.scroll_to(s.nav_view, to, true)
 }
 
 // Menus
@@ -3874,52 +3923,97 @@ priv fn rename_done(mut s: State, commit: bool) needs { std.Unsafe, Os } {
 
 priv fn down(vk: i32) -> bool needs { std.Unsafe, Os } { winda.sys.Api.key_state(vk) < 0 }
 
-/// The left and right edge of a column in the list view.
-priv fn list_col(s: State, c: u64) -> (f64, f64) {
-    let i = c * s.list_deep
-    let x = s.list_off[i] + c.to_f64() * s.list_w + 14.0
-    // The empty edge of the view belongs to the first column.
-    (if c == 0 { 0.0 } else { x }, x + s.list_own[i] - 10.0)
-}
+/// How far the list view is scrolled when column `c` is at its left edge. The empty edge of the view belongs to the first column.
+priv fn list_start(s: State, c: u64) -> f64 { if c == 0 { 0.0 } else { s.list_cols[c].2 } }
 
-/// Where a key leads from item `at` in the list view, and how far the view scrolls then. A page key goes to the last
-/// column that shows whole, then a page further, and stays in its row.
-priv fn list_goal(s: State, at: u64, k: u64) -> (u64, f64) needs { std.Unsafe, Os } {
-    let n = s.items.len()
-    let deep = s.list_deep
-    let last = (n - 1) / deep
-    let col = at / deep
-    let seen = winda.ui.get_f(s.tiles_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_HORIZONTAL_OFFSET)
+/// Where a key leads from row `at` in the list view, and which column is at the left edge then. A page key goes to the last
+/// column that shows whole, then a page further, and stays in its line.
+priv fn list_goal(s: State, at: u64, k: u64) -> (u64, u64) needs { std.Unsafe, Os } {
+    let last = s.list_cols.len() - 1
+    let n = s.list_cols[last].0 + s.list_cols[last].1
+    let col: u64 = 0
+    while col < last && s.list_cols[col + 1].0 <= at { col += 1 }
+    let line = at - s.list_cols[col].0
+    let first = std.num.min(s.list_first, last)
     let wide = winda.ui.get_f(s.tiles_view, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_WIDTH) - 10.0
-    let to = if k == 36 { 0 } else if k == 35 { n - 1 } else if k == 38 { if at > 0 { at - 1 } else { 0 } } else if k == 40 { std.num.min(at + 1, n - 1) }
-        else if k == 37 { if col > 0 { at - deep } else { at } } else if k == 39 { if at + deep < n { at + deep } else { at } } else { at }
-    let here = list_col(s, col)
     if k == 34 {
-        if col == last { return (n - 1, seen) }
+        if col == last { return (n - 1, first) }
         let goal = col
-        while goal < last && list_col(s, goal + 1).1 <= seen + wide { goal += 1 }
+        while goal < last && s.list_cols[goal + 1].3 <= list_start(s, first) + wide { goal += 1 }
         if goal == col {
-            while goal < last && list_col(s, goal + 1).1 - here.0 <= wide { goal += 1 }
-            if goal == col { goal += 1 }
-            seen = here.0
+            first = col
+            while goal < last && s.list_cols[goal + 1].3 <= list_start(s, first) + wide { goal += 1 }
+            if goal == col { goal += 1; first = goal }
         }
-        return (std.num.min(goal * deep + at % deep, n - 1), seen)
+        return (list_at(s, goal, line), first)
     }
     if k == 33 {
-        if col == 0 { return (0, 0.0) }
-        let goal = col
-        while goal > 0 && list_col(s, goal - 1).0 >= seen { goal -= 1 }
+        if col == 0 { return (0, 0) }
+        let goal = std.num.min(first, col)
         if goal == col {
-            while goal > 0 && here.1 - list_col(s, goal - 1).0 <= wide { goal -= 1 }
+            while goal > 0 && s.list_cols[col].3 <= list_start(s, goal - 1) + wide { goal -= 1 }
             if goal == col { goal -= 1 }
-            seen = std.num.max(here.1 - wide, 0.0)
+            first = goal
         }
-        return (goal * deep + at % deep, seen)
+        return (list_at(s, goal, line), first)
     }
-    let there = list_col(s, to / deep)
-    if there.1 > seen + wide { seen = there.1 - wide }
-    if there.0 < seen { seen = there.0 }
-    (to, seen)
+    let to = if k == 36 { 0 } else if k == 35 { n - 1 } else if k == 38 { if at > 0 { at - 1 } else { 0 } } else if k == 40 { std.num.min(at + 1, n - 1) }
+        else if k == 37 && col > 0 { list_at(s, col - 1, line) }
+        else if k == 39 && col < last && (s.groups.len() > 0 || line < s.list_cols[col + 1].1) { list_at(s, col + 1, line) } else { at }
+    let there: u64 = 0
+    while there < last && s.list_cols[there + 1].0 <= to { there += 1 }
+    if there < first { first = there }
+    while first < there && s.list_cols[there].3 > list_start(s, first) + wide { first += 1 }
+    (to, first)
+}
+
+/// The row at a line of a column, or its last one.
+priv fn list_at(s: State, col: u64, line: u64) -> u64 { s.list_cols[col].0 + std.num.min(line, s.list_cols[col].1 - 1) }
+
+/// Scrolls the list view to a column and keeps the title of the group it belongs to in view.
+priv fn list_to(mut s: State, col: u64) needs { std.Unsafe, Os } {
+    s.list_first = col
+    s.list_seen = list_start(s, col)
+    winda.ui.scroll_across(s.tiles_view, s.list_seen)
+    list_titles(s, s.list_seen)
+}
+
+priv fn list_titles(s: State, seen: f64) needs { std.Unsafe, Os } {
+    let x: f64 = 0.0
+    for i in 0..std.num.min(s.group_els.len(), s.group_wide.len()) {
+        let off = seen - 14.0 - x
+        let move_by = if off <= 0.0 || off >= s.group_wide[i] { 0.0 } else { off }
+        let m = winda.ui.load("<TranslateTransform X=\"$move_by\"/>") ?? 0
+        winda.ui.set(s.group_els[i], winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_PUT_RENDER_TRANSFORM, m)
+        winda.sys.release(m)
+        x += s.group_wide[i]
+    }
+}
+
+/// The list view always starts with a whole column. A short move goes to the next one, a longer one to the nearest.
+priv fn list_snap(mut s: State) needs { std.Unsafe, Os } {
+    if mode(s) != LIST || s.tiles_view == 0 || s.list_cols.len() == 0 { return }
+    let now = winda.ui.get_f(s.tiles_view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_HORIZONTAL_OFFSET)
+    let still = now == s.list_seen
+    if !still { list_titles(s, now) }
+    s.list_seen = now
+    if s.list_first >= s.list_cols.len() { s.list_first = 0 }
+    let old = list_start(s, s.list_first)
+    // WinUI scrolls to an item that takes the keyboard, some ticks later.
+    if s.list_hold > 0 {
+        s.list_hold -= 1
+        if now - old >= 1.0 || old - now >= 1.0 { let c = s.list_first; list_to(mut s, c) }
+        return
+    }
+    if !still || (now - old < 1.0 && old - now < 1.0) { return }
+    let near: u64 = 0
+    while near + 1 < s.list_cols.len() && list_start(s, near + 1) <= now + 1.0 { near += 1 }
+    if near + 1 < s.list_cols.len() && now - list_start(s, near) > 1.0 {
+        let next = list_start(s, near + 1)
+        let up = if near == s.list_first { true } else if near + 1 == s.list_first { false } else { next - now < now - list_start(s, near) }
+        if up { near += 1 }
+    }
+    list_to(mut s, near)
 }
 
 /// Moves through an icon view with uneven rows, whose plain panel gives the list no rows to follow, or through a list view,
@@ -3933,7 +4027,7 @@ priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
     winda.sys.release(src)
     let n = s.items.len()
     if at >= n { winda.sys.release(map); return false }
-    let list: Option<(u64, f64)> = if mode(s) == LIST { .Some(list_goal(s, at, k)) } else { .None }
+    let list: Option<(u64, u64)> = if mode(s) == LIST { .Some(list_goal(s, at, k)) } else { .None }
     let row = at / s.across
     let col = at % s.across
     let page = winda.ui.get_f(el(s, "Files"), winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_ACTUAL_HEIGHT)
@@ -3949,7 +4043,7 @@ priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
     if !shift && !ctrl { s.key_from = to } else if s.stepped != at { s.key_from = at }
     s.stepped = to
     if shift {
-        select(mut s, [i for i in std.num.min(s.key_from, to)..std.num.max(s.key_from, to) + 1])
+        select(mut s, [item_at(s, i) for i in std.num.min(s.key_from, to)..std.num.max(s.key_from, to) + 1])
         s.redraw = false
     } else if !ctrl { winda.ui.set(s.tiles, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, to) }
     let items = winda.ui.items(s.tiles)
@@ -3961,7 +4055,7 @@ priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
     let _ = c != 0 && winda.ui.focus(c)
     winda.sys.release(c)
     winda.sys.release(map)
-    if list is .Some(g) { winda.ui.scroll_across(s.tiles_view, g.1) }
+    if list is .Some(g) { list_to(mut s, g.1); s.list_hold = 8 }
     if !ctrl || shift { selection_changed(mut s) }
     true
 }
@@ -3997,7 +4091,7 @@ priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
     if a != 0 { handled(args); act(mut s, a); return }
     if !typing && ctrl && k == 32 { s.key_from = s.stepped }
     if !typing && k == 93 { handled(args); context(mut s, 0); return }
-    if !typing && !alt && k >= 33 && k <= 40 && (s.tall.len() > 0 || mode(s) == LIST && s.groups.len() == 0 && s.tiles_view != 0) && step(mut s, args, k, ctrl, shift) { handled(args); return }
+    if !typing && !alt && k >= 33 && k <= 40 && (s.tall.len() > 0 || mode(s) == LIST && s.list_cols.len() > 0 && (s.groups.len() == 0 || s.closed.len() == 0) && s.tiles_view != 0) && step(mut s, args, k, ctrl, shift) { handled(args); return }
     if ctrl && k == 'N' { handled(args); new_window(s.tabs[s.cur].place); return }
     if (ctrl && (k == 'F' || k == 'E')) || k == 114 { handled(args); let _ = winda.ui.focus(el(s, "Search")); return }
     if ctrl && k == 9 {
@@ -4087,6 +4181,8 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.nav_save > 0 { s.nav_save -= 1; if s.nav_save == 0 { save_nav(s) } }
     if s.save_in > 0 { s.save_in -= 1; if s.save_in == 0 { save_look(s) } }
     follow(mut s)
+    if s.nav_seek { nav_show(mut s) }
+    list_snap(mut s)
     list_thumb(mut s)
     if s.rename_in > 0 { s.rename_in -= 1; if s.rename_in == 0 { rename_start(mut s) } }
     if s.await_tiles > 0 {
