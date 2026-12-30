@@ -336,6 +336,11 @@ pub struct State {
     /// Where a page key with Shift scrolled to, and for how many ticks that is kept.
     page_at: f64 = 0.0
     page_hold: u64 = 0
+    /// The timer, the ticks since anything happened, whether it runs slowly, and where the pointer was.
+    timer: u64 = 0
+    quiet: u64 = 0
+    slow: bool = false
+    still_at: u64 = 0
     /// Where each row of an icon view starts.
     tops: Vec<f64> = []
     names: u64 = 0
@@ -511,7 +516,7 @@ pub fn start(mut s: State) needs { std.Unsafe, Os } fails { winda.sys.ComError }
     let _ = winda.sys.Api.drop_revoke(s.hwnd)
     let _ = winda.sys.Api.drop_register(s.hwnd, winda.drop_object(s.me, s.hwnd))
     winda.accept_tabs(s.hwnd, s.me)
-    wire(s)
+    wire(mut s)
     fill_nav(mut s)
     let first = if s.start == "" { first_place() } else { s.start.clone() }
     add_tab(mut s, first)
@@ -533,7 +538,7 @@ priv fn compose(class: str, iid: str) -> u64 needs { std.Unsafe, Os } fails { wi
     v
 }
 
-priv fn wire(s: State) needs { std.Unsafe, Os } {
+priv fn wire(mut s: State) needs { std.Unsafe, Os } {
     let buttons: Vec<(str, u64)> = [
         ("Back", BACK), ("Forward", FORWARD), ("Up", UP), ("Refresh", REFRESH), ("New", NEW), ("Cut", CUT), ("Copy", COPY), ("Paste", PASTE), ("Rename", RENAME),
         ("Share", SHARE), ("Delete", DELETE), ("Sort", SORT), ("View", VIEW), ("More", MORE), ("Preview", PREVIEW), ("Wallpaper", WALLPAPER), ("Extract", EXTRACT), ("NetText", NET_OPEN), ("NetClose", NET_CLOSE), ("TurnLeft", TURN_LEFT), ("InfoShare", SHARE), ("InfoProperties", PROPERTIES), ("ToDetails", MODE + DETAILS), ("ToLarge", MODE + LARGE),
@@ -581,12 +586,14 @@ priv fn wire(s: State) needs { std.Unsafe, Os } {
     winda.ui.set(timer, winda.api.DISPATCHER_QUEUE_TIMER, winda.api.DISPATCHER_QUEUE_TIMER_PUT_INTERVAL, 400000)
     on(s, timer, winda.api.DISPATCHER_QUEUE_TIMER, winda.api.DISPATCHER_QUEUE_TIMER_ADD_TICK, EV_TICK, 0)
     winda.ui.call(timer, winda.api.DISPATCHER_QUEUE_TIMER, winda.api.DISPATCHER_QUEUE_TIMER_START)
+    s.timer = timer
 }
 
 /// Runs one event. Events raised while another one runs are dropped by the caller.
 pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { std.Unsafe, Os } fails { winda.sys.ComError } {
     // The timer ticks on for a moment after the window is closed, and WinUI crashes when its elements are used then.
     if s.hwnd != 0 && winda.sys.Api.window_lives(s.hwnd) == 0 { return }
+    if ev != EV_TICK { wake(mut s) }
     match ev {
         1 => start(mut s)?
         2 => act(mut s, arg)
@@ -2077,7 +2084,7 @@ priv fn layout(mut s: State) needs { std.Unsafe, Os } {
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEM_CONTAINER_STYLE, style)
         winda.sys.release(style)
         winda.sys.release(look)
-        let flow = winda.ui.load("<ItemsPanelTemplate>${if m == CONTENT { "<ItemsStackPanel Margin=\"0,2,0,0\"/>" } else if uneven(s) { "<Grid HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Margin=\"${match m { 0 => "-1", 1 => "-4", _ => "-2" }},0,0,0\"/>" } else if m == LIST { "<ItemsWrapGrid Orientation=\"Vertical\"/>" } else { "<ItemsWrapGrid Orientation=\"Horizontal\" GroupPadding=\"0,0,0,2\" Margin=\"${match m { 0 => "-1", 1 => "-4", 2 => "-2", _ => "0" }},0,0,0\"/>" }}</ItemsPanelTemplate>") ?? 0
+        let flow = winda.ui.load("<ItemsPanelTemplate>${if m == CONTENT { "<ItemsStackPanel CacheLength=\"1\" Margin=\"0,2,0,0\"/>" } else if uneven(s) { "<Grid HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Margin=\"${match m { 0 => "-1", 1 => "-4", _ => "-2" }},0,0,0\"/>" } else if m == LIST { "<ItemsWrapGrid Orientation=\"Vertical\"/>" } else { "<ItemsWrapGrid CacheLength=\"1\" Orientation=\"Horizontal\" GroupPadding=\"0,0,0,2\" Margin=\"${match m { 0 => "-1", 1 => "-4", 2 => "-2", _ => "0" }},0,0,0\"/>" }}</ItemsPanelTemplate>") ?? 0
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEMS_PANEL, flow)
         winda.sys.release(flow)
         tile_padding(s)
@@ -4267,16 +4274,17 @@ priv fn page(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
     }
     let own = own_range(s, at)
     let paging = k == 33 || k == 34
-    if here.is_none() || !paging && !own { winda.sys.release(map); winda.sys.release(view); return false }
+    let ends = k == 35 || k == 36
+    if here.is_none() || !paging && !ends && !own { winda.sys.release(map); winda.sys.release(view); return false }
     let p = here ?? (0.0, 0.0, 0.0)
     let tall = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_VIEWPORT_HEIGHT)
     let off = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_VERTICAL_OFFSET)
     let low = k == 34
     // The highlight of a row of 21 pixels is 22 high and 1 lower, and that is what File Explorer shows whole. In tiles and content a page may be 24 pixels longer than
-    // the view, and the tiles keep 4 pixels free under them.
+    // the view, and the cells of tiles need 1 pixel more to show whole.
     let over = if mode(s) != DETAILS { 0.0 } else if s.compact { 1.0 } else { 0.0 }
     let more = if mode(s) == TILES || mode(s) == CONTENT { 24.0 } else { 0.0 }
-    let edge = tall - 2.0 * over - (if mode(s) == TILES { 4.0 } else { 0.0 })
+    let edge = tall - 2.0 * over - (if mode(s) == TILES { 1.0 } else { 0.0 })
     let to = at
     if !paging {
         let n = if s.rows.len() == 0 { s.items.len() } else { s.rows.len() }
@@ -4293,6 +4301,15 @@ priv fn page(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
         if k == 35 || k == 36 {
             let most = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_SCROLLABLE_HEIGHT)
             winda.ui.scroll_to(view, if k == 35 { most } else { 0.0 }, true)
+            winda.ui.call(view, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+            if k == 35 {
+                // The last item ends at the edge of the view, without the empty space after it. A tile's cell has 4 pixels of that.
+                let now = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_VERTICAL_OFFSET)
+                for c in cells(s, list, view) {
+                    if row_of(s, c.item) == to { winda.ui.scroll_to(view, std.num.max(0.0, now + c.y + c.h - (if mode(s) == TILES { tall + 4.0 } else { edge })), true) }
+                    winda.sys.release(c.el)
+                }
+            }
         } else {
             let items = winda.ui.items(list)
             let b = winda.ui.at(items, to)
@@ -4340,6 +4357,8 @@ priv fn page(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
         s.page_hold = 5
         winda.ui.call(view, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
     } else if !ctrl { winda.ui.set(list, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, to) }
+    // The rows that came with the scrolling raised their events while this one runs, and those are dropped.
+    refill_one(mut s, list)
     let c = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_CONTAINER_FROM_INDEX, to) ?? 0
     let _ = c != 0 && winda.ui.focus(c)
     winda.sys.release(c)
@@ -4381,7 +4400,7 @@ priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
     if !typing && ctrl && k == 32 { s.key_from = s.stepped }
     if !typing && k == 93 { handled(args); context(mut s, 0); return }
     if !typing && !alt && k >= 33 && k <= 40 && (s.tall.len() > 0 || mode(s) == LIST && s.list_cols.len() > 0 && (s.groups.len() == 0 || s.closed.len() == 0) && s.tiles_view != 0) && step(mut s, args, k, ctrl, shift) { handled(args); return }
-    if !typing && !alt && (k == 33 || k == 34 || k >= 35 && k <= 40 && shift && !ctrl) && s.tall.len() == 0 && mode(s) != LIST && mode(s) != HOME_PAGE && page(mut s, args, k, ctrl, shift) { handled(args); return }
+    if !typing && !alt && (k == 33 || k == 34 || (k == 35 || k == 36 || k >= 37 && k <= 40 && shift) && !ctrl) && s.tall.len() == 0 && mode(s) != LIST && mode(s) != HOME_PAGE && page(mut s, args, k, ctrl, shift) { handled(args); return }
     // Any other key may scroll elsewhere.
     if k != 16 && k != 17 { s.page_hold = 0 }
     if ctrl && k == 'N' { handled(args); new_window(s.tabs[s.cur].place); return }
@@ -4458,7 +4477,29 @@ priv fn shade(s: State, container: u64) needs { std.Unsafe, Os } {
     winda.sys.release(b)
 }
 
+/// Something happened, so the timer runs at its full speed for a while.
+priv fn wake(mut s: State) needs { std.Unsafe, Os } {
+    s.quiet = 0
+    if s.slow { s.slow = false; pace(s, 400000) }
+}
+
+priv fn pace(s: State, each: u64) needs { std.Unsafe, Os } {
+    winda.ui.set(s.timer, winda.api.DISPATCHER_QUEUE_TIMER, winda.api.DISPATCHER_QUEUE_TIMER_PUT_INTERVAL, each)
+}
+
+/// After 3 seconds without events, pointer moves or work the timer ticks every 160 ms instead of 40, which saves processor time.
+priv fn rest(mut s: State) needs { std.Unsafe, Os } {
+    let at = pointer_at()
+    let busy = at != s.still_at || down(1) || down(2) || s.dirty > 0 || s.redraw || s.focus || s.next != "" || s.thumbs.len() > 0 || s.search_todo.len() > 0 || s.await_tiles > 0 || s.view_in > 0 || s.rename_at.is_some() || s.tip_in > 0 || s.nav_seek
+    s.still_at = at
+    if busy { wake(mut s); return }
+    if s.slow || s.timer == 0 { return }
+    s.quiet += 1
+    if s.quiet >= 75 { s.slow = true; pace(s, 1600000) }
+}
+
 priv fn tick(mut s: State) needs { std.Unsafe, Os } {
+    rest(mut s)
     if s.tab_off != 0 {
         let off = s.tab_off
         s.tab_off = 0
@@ -4510,6 +4551,7 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.watch != 0 && winda.sys.Api.wait(s.watch, 0) == 0 {
         let _ = winda.sys.Api.watch_next(s.watch)
         s.dirty = 5
+        wake(mut s)
     }
     // Waits 200 ms after the last change, so a long copy does not reload the list on every file.
     if s.dirty > 0 && s.rename_at is .None { s.dirty -= 1; if s.dirty == 0 { reload(mut s) } }
