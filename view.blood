@@ -378,6 +378,8 @@ pub fn sift_menu(text: str, w: f64, left: u64, box_at: u64, names: Vec<str>, tic
     let on = if dark { "#414141" } else { "#E8E8E8" }
     let all = if box_at > 0 { box_art(false, "VerticalAlignment=\"Top\" Margin=\"$box_at,6,0,0\"", dark) } else { "" }
     let ink = if dark { "#FFFFFF" } else { "#000000" }
+    // Unlike the one WinUI makes, this bar stays when the pointer is elsewhere.
+    let bar = "0,2,6,-2"
     let rows: Vec<str> = []
     for i in 0..names.len() {
         let box = if ticks[i] {
@@ -396,7 +398,7 @@ pub fn sift_menu(text: str, w: f64, left: u64, box_at: u64, names: Vec<str>, tic
     """
     <Grid Grid.RowSpan="9" Grid.ColumnSpan="9" Background="Transparent">
     <Border Width="$w" Height="25" HorizontalAlignment="Left" VerticalAlignment="Top" Background="${if dark { fill.clone() } else { "#D9EBF9" }}" BorderBrush="${if dark { "#ACACAC" } else { "#000000" }}" BorderThickness="1"><Grid Margin="-1">$all<TextBlock FontFamily="Segoe UI" FontSize="12" TextTrimming="CharacterEllipsis" Margin="$left,0,20,1" VerticalAlignment="Center" Text="${winda.ui.esc(text)}" Foreground="${if dark { "#DEDEDE" } else { "#4C607A" }}"/><Grid Width="16" HorizontalAlignment="Right" Margin="0,1">${chevron(if dark { "#424242" } else { "#C3D3E0" }, 9, dark)}</Grid></Grid></Border>
-    $open<Border x:Name="Menu" Width="${wide + 2.0}" Height="${lines * 21 + 6}" HorizontalAlignment="Left" VerticalAlignment="Top" Background="$fill" BorderBrush="$edge" BorderThickness="1" CornerRadius="${if dark { "0" } else { "4" }}" Padding="0,2"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Rows">${std.text.join(rows, "")}</StackPanel></ScrollViewer></Border>$shut
+    $open<Border x:Name="Menu" Width="${wide + 2.0}" Height="${lines * 21 + 6}" HorizontalAlignment="Left" VerticalAlignment="Top" Background="$fill" BorderBrush="$edge" BorderThickness="1" CornerRadius="${if dark { "0" } else { "4" }}" Padding="0,2"><ScrollViewer VerticalScrollBarVisibility="Auto"><ScrollViewer.Template><ControlTemplate TargetType="ScrollViewer"><Grid><ScrollContentPresenter x:Name="ScrollContentPresenter" Content="{TemplateBinding Content}"/><ScrollBar x:Name="VerticalScrollBar" IsTabStop="False" IndicatorMode="MouseIndicator" HorizontalAlignment="Right" Orientation="Vertical" Margin="$bar" Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" Maximum="{TemplateBinding ScrollableHeight}" Value="{TemplateBinding VerticalOffset}" ViewportSize="{TemplateBinding ViewportHeight}"/></Grid></ControlTemplate></ScrollViewer.Template><StackPanel x:Name="Rows" Margin="0,0,${if names.len() > lines { "21" } else { "0" }},0">${std.text.join(rows, "")}</StackPanel></ScrollViewer></Border>$shut
     </Grid>
     """
 }
