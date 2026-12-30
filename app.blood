@@ -333,6 +333,9 @@ pub struct State {
     /// The item that keeps the keyboard when nothing is selected.
     last_on: u64 = 0
     stepped: u64 = 0
+    /// Where a page key with Shift scrolled to, and for how many ticks that is kept.
+    page_at: f64 = 0.0
+    page_hold: u64 = 0
     /// Where each row of an icon view starts.
     tops: Vec<f64> = []
     names: u64 = 0
@@ -4206,6 +4209,146 @@ priv fn step(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool n
     true
 }
 
+/// The last item of a column that shows whole, or the first one, among those within `tall` pixels. Gives its row and where it is.
+priv fn page_end(s: State, view: u64, x: f64, from: f64, tall: f64, last: bool) -> Option<(u64, f64, f64)> needs { std.Unsafe, Os } {
+    let best: Option<(u64, f64, f64)> = .None
+    for c in cells(s, view_el(s), view) {
+        if c.item < s.items.len() && c.x - x < 2.0 && x - c.x < 2.0 && c.y >= from - 0.1 && c.y + c.h <= from + tall + 0.1 {
+            let further = if best is .Some(b) { if last { c.y > b.1 } else { c.y < b.1 } } else { true }
+            if further { best = .Some((row_of(s, c.item), c.y, c.h)) }
+        }
+        winda.sys.release(c.el)
+    }
+    best
+}
+
+/// WinUI scrolls to a selected item some ticks later and leaves 20 pixels beside it, so the place a page key went to is put back.
+priv fn page_keep(mut s: State) needs { std.Unsafe, Os } {
+    if s.page_hold == 0 { return }
+    s.page_hold -= 1
+    let view = winda.ui.inner(view_el(s))
+    if view == 0 { return }
+    let off = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_VERTICAL_OFFSET) - s.page_at
+    if off >= 1.0 || off <= -1.0 { winda.ui.scroll_to(view, s.page_at, true) }
+    winda.sys.release(view)
+}
+
+/// Whether the selection is the range from `key_from` to a row where winda moved the keyboard itself.
+priv fn own_range(s: State, at: u64) -> bool needs { std.Unsafe, Os } {
+    if s.stepped != at { return false }
+    let lo = std.num.min(s.key_from, at)
+    let hi = std.num.max(s.key_from, at)
+    let sel = selected(s)
+    sel.len() == hi - lo + 1 && sel.all({ i => let n = row_of(s, i); n >= lo && n <= hi })
+}
+
+/// Page Up and Page Down as in File Explorer: to the last item that shows whole, then a page further, in the same column.
+/// WinUI moves by a single row there. It doesn't know where the keyboard went, so Shift with the other keys that move is done
+/// here after a page too. False when the key is left to WinUI.
+priv fn page(mut s: State, args: u64, k: u64, ctrl: bool, shift: bool) -> bool needs { std.Unsafe, Os } {
+    let list = view_el(s)
+    let view = winda.ui.inner(list)
+    if view == 0 { return false }
+    if s.page_hold > 0 {
+        winda.ui.scroll_to(view, s.page_at, true)
+        winda.ui.call(view, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+        s.page_hold = 0
+    }
+    let src = winda.ui.get(args, winda.api.ROUTED_EVENT_ARGS, winda.api.ROUTED_EVENT_ARGS_GET_ORIGINAL_SOURCE)
+    let d = winda.sys.cast(src, "e7beaee7-160e-50f7-8789-d63463f979fa") ?? 0
+    let map = winda.sys.cast(list, winda.api.ITEM_CONTAINER_MAPPING) ?? 0
+    let at = if d == 0 { 0xFFFFFFFF } else { (winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_INDEX_FROM_CONTAINER, d) ?? 0xFFFFFFFF) & 0xFFFFFFFF }
+    winda.sys.release(d)
+    winda.sys.release(src)
+    let here: Option<(f64, f64, f64)> = .None
+    for c in cells(s, list, view) {
+        if row_of(s, c.item) == at { here = .Some((c.x, c.y, c.h)) }
+        winda.sys.release(c.el)
+    }
+    let own = own_range(s, at)
+    let paging = k == 33 || k == 34
+    if here.is_none() || !paging && !own { winda.sys.release(map); winda.sys.release(view); return false }
+    let p = here ?? (0.0, 0.0, 0.0)
+    let tall = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_VIEWPORT_HEIGHT)
+    let off = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_VERTICAL_OFFSET)
+    let low = k == 34
+    // The highlight of a row of 21 pixels is 22 high and 1 lower, and that is what File Explorer shows whole. In tiles and content a page may be 24 pixels longer than
+    // the view, and the tiles keep 4 pixels free under them.
+    let over = if mode(s) != DETAILS { 0.0 } else if s.compact { 1.0 } else { 0.0 }
+    let more = if mode(s) == TILES || mode(s) == CONTENT { 24.0 } else { 0.0 }
+    let edge = tall - 2.0 * over - (if mode(s) == TILES { 4.0 } else { 0.0 })
+    let to = at
+    if !paging {
+        let n = if s.rows.len() == 0 { s.items.len() } else { s.rows.len() }
+        if k == 36 { to = 0 } else if k == 35 { to = n - 1 } else if k == 37 && at > 0 { to = at - 1 } else if k == 39 { to = std.num.min(at + 1, n - 1) } else if k == 38 || k == 40 {
+            // The nearest item above or below in the same column.
+            let best: f64 = 1000000.0
+            for c in cells(s, list, view) {
+                let d = if k == 40 { c.y - p.1 } else { p.1 - c.y }
+                if c.item < s.items.len() && c.x - p.0 < 2.0 && p.0 - c.x < 2.0 && d > 1.0 && d < best { best = d; to = row_of(s, c.item) }
+                winda.sys.release(c.el)
+            }
+        }
+        // The list doesn't scroll far enough by itself to an item it has not laid out.
+        if k == 35 || k == 36 {
+            let most = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_SCROLLABLE_HEIGHT)
+            winda.ui.scroll_to(view, if k == 35 { most } else { 0.0 }, true)
+        } else {
+            let items = winda.ui.items(list)
+            let b = winda.ui.at(items, to)
+            winda.ui.set(list, winda.api.LIST_VIEW_BASE, winda.api.LIST_VIEW_BASE_SCROLL_INTO_VIEW, b)
+            winda.sys.release(b)
+            winda.sys.release(items)
+        }
+        winda.ui.call(view, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+    } else if page_end(s, view, p.0, 0.0 - over, edge + over, low) is .Some(e) { if e.0 != at && (e.1 > p.1) == low { to = e.0 } }
+    if paging && to == at {
+        // The item goes to the other edge, so the page that starts at it is laid out.
+        let turned = off + (if low { p.1 } else { p.1 + p.2 - edge })
+        let most = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_SCROLLABLE_HEIGHT)
+        winda.ui.scroll_to(view, std.num.max(0.0, std.num.min(turned, most)), true)
+        winda.ui.call(view, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+        let y = p.1
+        for c in cells(s, list, view) { if row_of(s, c.item) == at { y = c.y }; winda.sys.release(c.el) }
+        let now = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_VERTICAL_OFFSET)
+        if page_end(s, view, p.0, if low { y } else { y + p.2 - (tall + more - over) }, tall + more - over, low) is .Some(e) {
+            to = e.0
+            // It ends up at the edge the key points to.
+            winda.ui.scroll_to(view, std.num.max(0.0, now + (if low { e.1 + e.2 - edge } else { e.1 + over })), true)
+            winda.ui.call(view, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+        }
+    }
+    if shift && !own {
+        // The arrow keys may have selected a range already. It grows from its other end.
+        let lo = at
+        let hi = at
+        for i in selected(s) { let n = row_of(s, i); lo = std.num.min(lo, n); hi = std.num.max(hi, n) }
+        s.key_from = if hi == at { lo } else { hi }
+    }
+    if !shift && !ctrl { s.key_from = to }
+    s.stepped = to
+    let stay = winda.ui.get_f(view, winda.api.SCROLL_VIEWER, winda.api.SCROLL_VIEWER_GET_VERTICAL_OFFSET)
+    if shift {
+        // WinUI scrolls to the item selected first a moment later.
+        let picks: Vec<u64> = [item_at(s, to)]
+        for i in std.num.min(s.key_from, to)..std.num.max(s.key_from, to) + 1 { if i != to { picks.push(item_at(s, i)) } }
+        select(mut s, picks, false)
+        s.redraw = false
+        winda.ui.call(view, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+        winda.ui.scroll_to(view, stay, true)
+        s.page_at = stay
+        s.page_hold = 5
+        winda.ui.call(view, winda.api.UI_ELEMENT, winda.api.UI_ELEMENT_UPDATE_LAYOUT)
+    } else if !ctrl { winda.ui.set(list, winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, to) }
+    let c = winda.sys.get1(map, winda.api.ITEM_CONTAINER_MAPPING_CONTAINER_FROM_INDEX, to) ?? 0
+    let _ = c != 0 && winda.ui.focus(c)
+    winda.sys.release(c)
+    winda.sys.release(map)
+    winda.sys.release(view)
+    if !ctrl || shift { selection_changed(mut s) }
+    true
+}
+
 priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
     let k = pressed(args)
     if s.sift_el != 0 { handled(args); sift_key(mut s, k); return }
@@ -4238,6 +4381,9 @@ priv fn key(mut s: State, args: u64) needs { std.Unsafe, Os } {
     if !typing && ctrl && k == 32 { s.key_from = s.stepped }
     if !typing && k == 93 { handled(args); context(mut s, 0); return }
     if !typing && !alt && k >= 33 && k <= 40 && (s.tall.len() > 0 || mode(s) == LIST && s.list_cols.len() > 0 && (s.groups.len() == 0 || s.closed.len() == 0) && s.tiles_view != 0) && step(mut s, args, k, ctrl, shift) { handled(args); return }
+    if !typing && !alt && (k == 33 || k == 34 || k >= 35 && k <= 40 && shift && !ctrl) && s.tall.len() == 0 && mode(s) != LIST && mode(s) != HOME_PAGE && page(mut s, args, k, ctrl, shift) { handled(args); return }
+    // Any other key may scroll elsewhere.
+    if k != 16 && k != 17 { s.page_hold = 0 }
     if ctrl && k == 'N' { handled(args); new_window(s.tabs[s.cur].place); return }
     if (ctrl && (k == 'F' || k == 'E')) || k == 114 { handled(args); let _ = winda.ui.focus(el(s, "Search")); return }
     if ctrl && k == 9 {
@@ -4344,6 +4490,7 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     }
     tab_tips(mut s)
     list_snap(mut s)
+    page_keep(mut s)
     list_thumb(mut s)
     if s.rename_in > 0 { s.rename_in -= 1; if s.rename_in == 0 { rename_start(mut s) } }
     if s.await_tiles > 0 {
