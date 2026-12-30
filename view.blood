@@ -265,7 +265,7 @@ pub fn art(name: str, dark: bool) -> str { icon(name, dark).replace("Width=\"16\
 /// The template of one item in every view but Details. Its children are the picture, the name, and for the last two views the type, size and date.
 /// The look of a file in every view but Details: File Explorer leaves gaps around the highlight, and grey text turns dark in it.
 pub fn tile_look(mode: u64, boxes: bool, dark: bool) -> str {
-    let edge = match mode { 0 => "1,1,0,0", 1 => "4,1,3,0", 2 => "2,1,1,0", 3 => "0,1,1,0", 4 => "0,1,10,0", 7 => "0,-1,0,0", _ => "0,1,4,3" }
+    let edge = match mode { 0 => "1,1,0,0", 1 => "4,1,3,0", 2 => "2,1,1,0", 3 => "0,1,1,0", 4 => "0,1,10,0", 7 => "0,-1,0,0", 9 => "0,4,4,0", _ => "0,1,4,3" }
     let x = tile_style().replace("CornerRadius=\"0\" Margin=\"0\"", "CornerRadius=\"1\" Margin=\"$edge\"")
     x = x.replace("x:Name=\"ContentPresenter\"", "x:Name=\"ContentPresenter\" Foreground=\"${if dark { "#DEDEDE" } else { "#6D6D6D" }}\"")
     for name in ["Selected", "PointerOverSelected", "PressedSelected"] {
@@ -273,13 +273,13 @@ pub fn tile_look(mode: u64, boxes: bool, dark: bool) -> str {
     }
     x = focus_look(x, dark)
     if boxes {
-        let place = match mode { 0 => "5,3,0,0", 1 => "8,3,0,0", 2 => "6,3,0,0", 3 | 4 => "4,4,0,0", 7 => "4,17,0,0", _ => "4,20,0,0" }
+        let place = match mode { 0 => "5,3,0,0", 1 => "8,3,0,0", 2 => "6,3,0,0", 3 | 4 => "4,4,0,0", 7 => "4,17,0,0", 9 => "4,23,0,0", _ => "4,20,0,0" }
         x = boxed(x, "Margin=\"$place\" VerticalAlignment=\"Top\"", dark)
     }
     x.replace("x:Key=\"Tile\" ", "").replace("{ThemeResource RowHover}", if dark { "#323232" } else { "#1A058CFF" }).replace("{ThemeResource RowOn}", if dark { "#505050" } else { "#33058CFF" })
 }
 
-pub fn tile(mode: u64, dark: bool) -> str {
+pub fn tile(mode: u64, boxes: bool, dark: bool) -> str {
     let dim = if dark { "#DEDEDE" } else { "#6D6D6D" }
     let small = "FontFamily=\"Segoe UI\" FontSize=\"12\" TextTrimming=\"CharacterEllipsis\""
     let inner = match mode {
@@ -289,6 +289,9 @@ pub fn tile(mode: u64, dark: bool) -> str {
         9 => "<Grid Height=\"56\"><Image Width=\"48\" Height=\"48\" HorizontalAlignment=\"Left\" Margin=\"4,2,0,-2\"/><TextBlock $small Margin=\"57,5,0,0\"/><TextBlock Margin=\"57,36,0,0\" $small/><Grid Margin=\"${if dark { "56,23,0,0" } else { "57,22,0,0" }}\" Width=\"189\" Height=\"13\" VerticalAlignment=\"Top\" HorizontalAlignment=\"Left\" Background=\"${if dark { "#808080" } else { "#E6E6E6" }}\" BorderBrush=\"${if dark { "#646464" } else { "#BCBCBC" }}\" BorderThickness=\"1\"><Border HorizontalAlignment=\"Left\" Background=\"#26A0DA\"/><Border HorizontalAlignment=\"Left\" Background=\"#DA2626\"/></Grid></Grid>"
         _ => "<Grid Height=\"48\" Padding=\"0,0,0,1\" HorizontalAlignment=\"Left\"><Grid.ColumnDefinitions><ColumnDefinition Width=\"2*\"/><ColumnDefinition/></Grid.ColumnDefinitions><Image Width=\"32\" HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Margin=\"34,6,0,0\"/><TextBlock $small Margin=\"72,4,8,0\"/>${fact("72,25,8,0", 0, dim, small)}${fact("0,25,8,0", 1, dim, small)}${fact("0,8,8,0", 1, dim, small)}${fact("0,8,0,0", 0, dim, small).replace("Orientation=", "Width=\"300\" HorizontalAlignment=\"Right\" Orientation=")}${fact("0,25,0,0", 0, dim, small).replace("Orientation=", "Width=\"300\" HorizontalAlignment=\"Right\" Orientation=")}<Border Height=\"1\" Margin=\"4,0,9,-1\" VerticalAlignment=\"Bottom\" Grid.ColumnSpan=\"2\" Background=\"${if dark { "#2B838383" } else { "#20808080" }}\"/></Grid>".replace("FontSize=\"12\" TextTrimming=\"CharacterEllipsis\" Margin=\"72,4", "FontSize=\"15\" TextTrimming=\"CharacterEllipsis\" Margin=\"72,4")
     }
+    // Check boxes move the pictures and names of these views to the right.
+    if boxes && (mode == 3 || mode == 4) { inner = inner.replace("Margin=\"32,", "Margin=\"47,").replace("Margin=\"50,", "Margin=\"65,") }
+    if boxes && mode == 7 { inner = inner.replace("Margin=\"34,", "Margin=\"59,").replace("Margin=\"72,", "Margin=\"98,") }
     // Names and values are plain black or white. The other lines already have their own colour.
     let ink = "CharacterEllipsis\" Foreground=\"${if dark { "#FFFFFF" } else { "#000000" }}\""
     "<DataTemplate>${inner.replace("CharacterEllipsis\" Margin", "$ink Margin")}</DataTemplate>"

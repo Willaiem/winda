@@ -1249,9 +1249,9 @@ priv fn list_groups(mut s: State) -> bool needs { std.Unsafe, Os } {
                 let end = std.num.min(at + deep, n)
                 let long: f64 = 0.0
                 for i in at..end { long = std.num.max(long, s.name_w[parts[g][i]]) }
-                for i in at..end { s.list_off[parts[g][i]] = x; s.list_own[parts[g][i]] = long + 66.0 }
+                for i in at..end { s.list_off[parts[g][i]] = x; s.list_own[parts[g][i]] = long + if s.boxes { 81.0 } else { 66.0 } }
                 // The next group starts closer than the next column.
-                x += long + (if end == n && s.groups.len() > 0 { 57.0 } else { 66.0 })
+                x += long + (if end == n && s.groups.len() > 0 { 57.0 } else { 66.0 }) + if s.boxes { 15.0 } else { 0.0 }
                 at = end
             }
             let wide = if s.groups.len() > 0 { std.num.max(heads[g], x) } else { x }
@@ -1448,8 +1448,9 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
         let bar = winda.ui.child(r, 3)
         winda.ui.show(bar, space.1 > 0)
         let past = if s.boxes { 21.0 } else { 0.0 }
-        margins(img, 4.0 + past, 2.0, 0.0)
+        margins(img, 4.0 + past, 4.0, 0.0)
         margins(a, 57.0 + past, 36.0, 0.0)
+        winda.ui.width(bar, 189.0 - past)
         margins(bar, past + if s.dark { 56.0 } else { 57.0 }, if s.dark { 23.0 } else { 22.0 }, 0.0)
         // A device without a known size has only its name.
         margins(name, 57.0 + past, if space.1 > 0 { 5.0 } else { 12.0 }, 0.0)
@@ -1458,11 +1459,11 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
             let all = bytes(space.1, s.pl)
             winda.ui.text(a, t(s, "$free free of $all", "$free wolnych z $all"))
             // The bar is red when less than a tenth is free.
-            let low = (space.1 - space.0) / (space.1 / 100) > 90
+            let low = space.0 < space.1 / 10
             for i in 0..2 {
                 let p = winda.ui.child(bar, i)
                 winda.ui.show(p, (i == 1) == low)
-                winda.ui.width(p, 188.0 * (1.0 - space.0.to_f64() / space.1.to_f64()))
+                winda.ui.width(p, (188.0 - past) * (1.0 - space.0.to_f64() / space.1.to_f64()))
                 winda.sys.release(p)
             }
         } else { winda.ui.text(a, "") }
@@ -1850,7 +1851,7 @@ priv fn layout(mut s: State) needs { std.Unsafe, Os } {
         winda.sys.release(top)
         s.rough = uneven(s)
         let ic = winda.api.ITEMS_CONTROL
-        let tpl = winda.ui.load(winda.view.tile(m, s.dark)) ?? 0
+        let tpl = winda.ui.load(winda.view.tile(m, s.boxes, s.dark)) ?? 0
         winda.ui.set(s.tiles, ic, winda.api.ITEMS_CONTROL_PUT_ITEM_TEMPLATE, tpl)
         winda.sys.release(tpl)
         let look = winda.ui.load(winda.view.tile_look(m, s.boxes, s.dark)) ?? 0
@@ -1895,6 +1896,7 @@ priv fn set_mode(mut s: State, m: u64) needs { std.Unsafe, Os } {
     layout(mut s)
     fill_list(mut s, true)
     if keep.len() > 0 { select(mut s, keep); selection_changed(mut s) }
+    s.focus = true
 }
 
 priv fn title(s: State, id: u32) -> str {
@@ -2190,7 +2192,7 @@ priv fn box_tap(mut s: State, args: u64) needs { std.Unsafe, Os } {
     winda.sys.release(a)
     winda.sys.release(files)
     let m = mode(s)
-    let top = match m { DETAILS => if s.compact { 5.0 } else { 10.5 }, CONTENT => 17.0, TILES | DRIVES => 20.0, SMALL | LIST => 4.0, _ => 3.0 }
+    let top = match m { DETAILS => if s.compact { 5.0 } else { 10.5 }, CONTENT => 17.0, TILES => 20.0, DRIVES => 23.0, SMALL | LIST => 4.0, _ => 3.0 }
     let left = match m { EXTRA_LARGE => 5.0, LARGE => 8.0, MEDIUM => 6.0, _ => 4.0 }
     // The box is outside the item's own content, so the event does not know its item.
     let n = HEAD
