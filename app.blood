@@ -1704,11 +1704,11 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
             x += s.cols[i].w
             if is_name { pad(c, if i == 0 { 0.0 } else { 6.0 }, if i == 0 { 0.0 } else { 6.0 }); winda.sys.release(c); continue }
             let id = s.cols[i].id
-            winda.ui.text(c, if id == winda.shell.COL_SIZE && s.items[n].folder && s.look_of != BIN { "" } else { winda.shell.shown(item, id) })
+            winda.ui.text(c, cell_text(s, n, id))
             // File Explorer draws digits half a pixel narrower than WinUI.
             let digits = id == winda.shell.COL_DATE || id == winda.shell.COL_SIZE || id == winda.shell.COL_DELETED || id == winda.shell.COL_PACKED
             winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_CHARACTER_SPACING, if digits { 0xFFFFFFE6 } else { 0 })
-            let right = id == winda.shell.COL_SIZE || id == winda.shell.COL_PACKED || (id >= winda.shell.ANY_COL && (s.col_facts.get_cloned(id) ?? ("", false, 160.0)).1)
+            let right = to_right(s, id)
             winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_TEXT_ALIGNMENT, if right { 2 } else { 1 })
             pad(c, if right || i == 0 { 0.0 } else { 6.0 }, if right { 8.0 } else { 6.0 })
             winda.sys.release(c)
@@ -3226,7 +3226,7 @@ priv fn context(mut s: State, args: u64) needs { std.Unsafe, Os } {
         let p = pair(winda.sys.get1(a, winda.api.RIGHT_TAPPED_ROUTED_EVENT_ARGS_GET_POSITION, files) ?? 0)
         winda.sys.release(a)
         winda.sys.release(files)
-        if beside(s, p.0, p.1) { under = .None }
+        if beside(s, p.0, p.1) && !on_fact(s, p.0, p.1) { under = .None }
     }
     if args == 0 {
         // Opened with the keyboard: the selection stays.
@@ -3813,6 +3813,16 @@ priv fn home_root(s: State, i: u64) -> u64 needs { std.Unsafe, Os } {
     }
     winda.sys.release(v)
     r
+}
+
+/// What a column of the Details view says about an item.
+priv fn cell_text(s: State, n: u64, id: u32) -> str needs { std.Unsafe, Os } {
+    if id == winda.shell.COL_NAME { shown_name(s, n) } else if id == winda.shell.COL_SIZE && s.items[n].folder && s.look_of != BIN { "" } else { winda.shell.shown(s.items[n].item, id) }
+}
+
+/// Whether a column is aligned to the right.
+priv fn to_right(s: State, id: u32) -> bool {
+    id == winda.shell.COL_SIZE || id == winda.shell.COL_PACKED || (id >= winda.shell.ANY_COL && (s.col_facts.get_cloned(id) ?? ("", false, 160.0)).1)
 }
 
 /// The name on screen, with or without its extension.
@@ -4604,6 +4614,31 @@ priv fn beside(s: State, x: f64, y: f64, any: bool = false) -> bool needs { std.
             if y >= c.y && y < c.y + c.h && c.item < s.items.len() && (any || !selected(s).contains(c.item)) {
                 let start = c.x + 26.0 + (if s.boxes { 17.0 } else { 0.0 })
                 out = x > std.num.min(start + widest([s.items[c.item].name.clone()]), c.x + s.cols[0].w)
+            }
+            winda.sys.release(c.el)
+        }
+    }
+    out
+}
+
+/// Whether a point in the Details view is on the text of a column after the first. A right click there is a click on the item, as in File Explorer.
+priv fn on_fact(s: State, x: f64, y: f64) -> bool needs { std.Unsafe, Os } {
+    if mode(s) != DETAILS { return false }
+    let out = false
+    for list in views(s) {
+        for c in cells(s, list, el(s, "Files")) {
+            if y >= c.y && y < c.y + c.h && c.item < s.items.len() {
+                // The columns start 14 pixels before the row, as fill places them.
+                let at = c.x - 14.0
+                for i in 0..s.cols.len() {
+                    let w = s.cols[i].w
+                    if i > 0 && x >= at && x < at + w {
+                        let id = s.cols[i].id
+                        let long = widest([cell_text(s, c.item, id)])
+                        out = if to_right(s, id) { x >= at + w - 8.0 - long && x <= at + w - 8.0 } else { x >= at + 6.0 && x <= at + std.num.min(6.0 + long, w - 6.0) }
+                    }
+                    at += w
+                }
             }
             winda.sys.release(c.el)
         }
