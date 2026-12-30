@@ -4443,7 +4443,7 @@ priv fn start_view(mut s: State) needs { std.Unsafe, Os } {
     s.view_at = at
     if winda.shell.view(item, winda.shell.path(item), s.hwnd, at) is .Some(v) { s.viewer = v; return }
     let p = winda.shell.picture_as(item, (512.0 * s.scale).to_u32(), 8)
-    winda.ui.show(el(s, "PreviewImage"), p.is_some())
+    winda.ui.show(el(s, "PreviewBox"), p.is_some())
     winda.ui.show(el(s, "PreviewText"), p.is_none())
     winda.ui.text(el(s, "PreviewText"), t(s, "No preview available.", "Podgląd jest niedostępny."))
     if p is .Some(q) {
@@ -4459,7 +4459,7 @@ priv fn fill_pane(mut s: State) needs { std.Unsafe, Os } {
     end_view(mut s)
     if s.pane == 1 {
         let file = one && !s.items[sel[0]].folder
-        winda.ui.show(el(s, "PreviewImage"), false)
+        winda.ui.show(el(s, "PreviewBox"), false)
         winda.ui.show(el(s, "PreviewText"), !file)
         winda.ui.text(el(s, "PreviewText"), t(s, "Select a file to preview.", "Wybierz plik do podglądu."))
         // Starting a handler is slow, so the selection has to rest first.
