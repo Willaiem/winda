@@ -42,16 +42,20 @@ priv fn focus_look(style: str, dark: bool) -> str {
     let x = style.clone()
     if dark {
         for name in ["Selected", "PointerOverSelected", "PressedSelected"] {
-            x = x.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters><Setter Target=\"Shade.Opacity\" Value=\"1\"/><Setter Target=\"Frame.BorderBrush\" Value=\"#6C6C6C\"/>")
+            // A selected item under the mouse is as bright as the one with the keyboard.
+            let look = if name == "PointerOverSelected" { "<Setter Target=\"Hover.Opacity\" Value=\"1\"/>" } else { "<Setter Target=\"Shade.Opacity\" Value=\"1\"/>" }
+            x = x.replace("x:Name=\"$name\"><VisualState.Setters>", "x:Name=\"$name\"><VisualState.Setters>$look<Setter Target=\"Frame.BorderBrush\" Value=\"#6C6C6C\"/>")
         }
     }
+    // The frame of an item that isn't selected goes away under the mouse.
+    x = x.replace("x:Name=\"PointerOver\"><VisualState.Setters>", "x:Name=\"PointerOver\"><VisualState.Setters><Setter Target=\"Frame.Visibility\" Value=\"Collapsed\"/>")
     let on = "<VisualState.Setters><Setter Target=\"Shade.Visibility\" Value=\"Collapsed\"/><Setter Target=\"Frame.Opacity\" Value=\"1\"/></VisualState.Setters></VisualState>"
     x = x.replace("</VisualStateGroup></VisualStateManager.VisualStateGroups>", "</VisualStateGroup><VisualStateGroup x:Name=\"FocusStates\"><VisualState x:Name=\"Unfocused\"/><VisualState x:Name=\"Focused\">$on<VisualState x:Name=\"PointerFocused\">$on</VisualStateGroup></VisualStateManager.VisualStateGroups>")
     // The shape of the highlight, whose margin depends on the view.
     let from = x.find("x:Name=\"Fill\" ") ?? 0
     let to = x.find_from("/>", from) ?? from
     let round = x[from + 14..to].clone()
-    x.replace("<ContentPresenter x:Name", "<Border x:Name=\"Shade\" $round Background=\"{TemplateBinding BorderBrush}\" Opacity=\"0\"/><Border x:Name=\"Frame\" $round BorderThickness=\"1\" BorderBrush=\"${if dark { "#626262" } else { "#33058CFF" }}\" Opacity=\"0\"/><ContentPresenter x:Name")
+    x.replace("<ContentPresenter x:Name", "<Border x:Name=\"Shade\" $round Background=\"{TemplateBinding BorderBrush}\" Opacity=\"0\"/><Border x:Name=\"Hover\" $round BorderThickness=\"1\" BorderBrush=\"#6C6C6C\" Opacity=\"0\"/><Border x:Name=\"Frame\" $round BorderThickness=\"1\" BorderBrush=\"${if dark { "#626262" } else { "#33058CFF" }}\" Opacity=\"0\"/><ContentPresenter x:Name")
 }
 
 /// The square of an item check box, empty and ticked.
