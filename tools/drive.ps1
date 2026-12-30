@@ -1,7 +1,7 @@
 ﻿# Starts build\winda.exe on a copy of the sample folder and runs steps against it. Start it through hidden.ps1.
 # Steps, one per line:
 #   invoke:NAME  last:NAME (the rightmost menu entry of that name)  select:NAME  add:NAME  menu:NAME  set:NAME=TEXT  key:VK  wait:MS  drop:N (the filter arrow of column N)  ls  need:FILE (stops unless the test folder has it)  tree:TEXT  shot:FILE  folder:PATH (first line only)
-#   rclick:X,Y (a right click in the native file list)  dialog:FILE (a picture of the open dialog)  press:ID (a button of the dialog)  dkey:VK (a key for the list in the dialog)  bars (how far each list scrolls)  now:TEXT (what is selected)  wizard:FILE (a picture of the extraction wizard)  hit:NAME (a classic button)  ekey:TEXT (ends a native rename with that name)
+#   rclick:X,Y (a right click in the native file list)  dialog:FILE (a picture of the open dialog)  press:ID (a button of the dialog)  dkey:VK (a key for the list in the dialog)  bars (how far each list scrolls)  now:TEXT (what is selected)  wizard:FILE (a picture of the extraction wizard)  use:TEXT (time since the start, CPU time in ms and memory in MB)  hold:VK  free:VK (a key that counts as held, such as 16)  hit:NAME (a classic button)  ekey:TEXT (ends a native rename with that name)
 param([Parameter(Mandatory)][string[]]$Steps, [string]$Exe = "$PSScriptRoot\..\build\winda.exe", [switch]$Native)
 $ErrorActionPreference = 'Stop'
 $work = [IO.Path]::GetFullPath("$PSScriptRoot\..\build\work-$PID")
@@ -18,6 +18,12 @@ public static class D {
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern bool EnumWindows(P p, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, P p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
+  [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] k);
+  [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] k);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  // Tells one window that a key is held. No input is made.
+  public static bool Hold(IntPtr h, int vk, bool on) { uint p; uint t = GetWindowThreadProcessId(h, out p), me = GetCurrentThreadId(); if (on && !AttachThreadInput(me, t, true)) return false; var k = new byte[256]; GetKeyboardState(k); k[vk] = (byte)(on ? 0x80 : 0); if (vk == 16) k[160] = k[16]; bool r = SetKeyboardState(k); if (!on) AttachThreadInput(me, t, false); return r; }
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
@@ -92,6 +98,9 @@ try {
         drop { $e = @(Find-All | ? { $_.Current.AutomationId -eq 'DropDown' })[[int]$arg]; $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
         rclick { $x, $y = $arg -split ','; $c = [D]::Child([D]::Child($h, 'SHELLDLL_DefView'), 'DirectUIHWND'); $l = [IntPtr](([int]$y -shl 16) -bor [int]$x); foreach ($m in @(0x200, 0), @(0x204, 2), @(0x205, 0), @(0x7B, 0)) { if ($m[0] -eq 0x7B) { $l = [IntPtr]((([int]$y + 136) -shl 16) -bor ([int]$x + 168)); [void][D]::PostMessage($c, 0x7B, $c, $l) } else { [void][D]::PostMessage($c, $m[0], [IntPtr]$m[1], $l) }; if ([D]::Named('#32768') -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 300 } }
         dropclick { $x, $y = $arg -split ','; $c = [IntPtr]([D]::Drops([D]::Named('DropDown')) | ? { $_ -match '^(\d+) SysListView32 visible=True' } | % { [long]$Matches[1] } | Select-Object -First 1); $l = [IntPtr](([int]$y -shl 16) -bor [int]$x); [void][D]::PostMessage($c, 0x201, [IntPtr]1, $l); [void][D]::PostMessage($c, 0x202, [IntPtr]::Zero, $l) }
+        hold { $w = if ($Native) { [D]::Child([D]::Child($h, 'SHELLDLL_DefView'), 'DirectUIHWND') } else { [D]::Child($h, 'InputSiteWindowClass') }; if (-not [D]::Hold($w, [int]$arg, $true)) { throw 'not held' } }
+        free { $w = if ($Native) { [D]::Child([D]::Child($h, 'SHELLDLL_DefView'), 'DirectUIHWND') } else { [D]::Child($h, 'InputSiteWindowClass') }; [void][D]::Hold($w, [int]$arg, $false) }
+        use { $p.Refresh(); $m = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$($p.Id)"; $p.Refresh(); "use $arg at $([int]((Get-Date) - $p.StartTime).TotalMilliseconds) cpu $([int]$p.TotalProcessorTime.TotalMilliseconds) private-ws $([Math]::Round($m.WorkingSetPrivate / 1MB, 1)) ws $([Math]::Round($p.WorkingSet64 / 1MB, 1)) commit $([Math]::Round($p.PrivateMemorySize64 / 1MB, 1)) threads $($p.Threads.Count) handles $($p.HandleCount)" }
         focus { (Find-One $arg).SetFocus() }
         key { $c = if ($Native) { [D]::Child([D]::Child($h, 'SHELLDLL_DefView'), 'DirectUIHWND') } else { [D]::Child($h, 'Microsoft.UI.Content.DesktopChildSiteBridge') }; $i = if ($Native) { [IntPtr]::Zero } else { [D]::Child($h, 'InputSiteWindowClass') }; if ($i -ne [IntPtr]::Zero) { $c = $i }; [void][D]::PostMessage($c, 0x100, [IntPtr][int]$arg, [IntPtr]1); [void][D]::PostMessage($c, 0x101, [IntPtr][int]$arg, [IntPtr]0xC0000001L) }
         ekey { $c = [D]::Child([D]::Child($h, 'SHELLDLL_DefView'), 'Edit'); if ($c -eq [IntPtr]::Zero) { throw 'no edit box' }; [void][D]::SendMessage($c, 0xC, [IntPtr]::Zero, [Runtime.InteropServices.Marshal]::StringToHGlobalUni($arg)); [void][D]::PostMessage($c, 0x100, [IntPtr]13, [IntPtr]1) }
