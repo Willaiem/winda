@@ -577,6 +577,8 @@ priv fn wire(s: State) needs { std.Unsafe, Os } {
 
 /// Runs one event. Events raised while another one runs are dropped by the caller.
 pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { std.Unsafe, Os } fails { winda.sys.ComError } {
+    // The timer ticks on for a moment after the window is closed, and WinUI crashes when its elements are used then.
+    if s.hwnd != 0 && winda.sys.Api.window_lives(s.hwnd) == 0 { return }
     match ev {
         1 => start(mut s)?
         2 => act(mut s, arg)

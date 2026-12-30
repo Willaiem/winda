@@ -70,6 +70,7 @@ pub shareable extern service Api {
     fn stream_open(path: u64, mode: u32, attrs: u32, create: i32, template: u64, out: u64) -> i32 = "SHCreateStreamOnFileEx"
     fn window_at(p: u64) -> u64 = "WindowFromPoint"
     fn window_top(hwnd: u64, how: u32) -> u64 = "GetAncestor"
+    fn window_lives(hwnd: u64) -> i32 = "IsWindow"
     fn window_front(hwnd: u64) -> i32 = "SetForegroundWindow"
     fn mark_set(hwnd: u64, name: u64, v: u64) -> i32 = "SetPropW"
     fn mark_get(hwnd: u64, name: u64) -> u64 = "GetPropW"
