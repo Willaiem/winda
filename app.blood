@@ -251,6 +251,9 @@ pub struct State {
     tab_drag: bool = false
     tab_fix: u64 = 0
     tab_look: bool = false
+    /// The tab that was dropped outside, and the screen point.
+    tab_off: u64 = 0
+    tab_off_at: u64 = 0
     /// The panel of the list view that reports the wheel.
     list_panel: u64 = 0
     /// The tabs whose close button has its tip.
@@ -771,20 +774,25 @@ priv fn tab_tips(mut s: State) needs { std.Unsafe, Os } {
     }
 }
 
-/// A tab dropped outside the strip becomes a window of its own at that place.
+/// A tab dropped outside the strip becomes a window of its own at that place. The next tick does it, since WinUI is still busy with the drag here.
 priv fn tab_out(mut s: State, args: u64) needs { std.Unsafe, Os } {
     let x = winda.ui.get(args, winda.api.TAB_VIEW_TAB_DROPPED_OUTSIDE_EVENT_ARGS, winda.api.TAB_VIEW_TAB_DROPPED_OUTSIDE_EVENT_ARGS_GET_TAB)
-    for i in 0..s.tabs.len() { if same(x, s.tabs[i].el) { tear(mut s, i); break } }
+    for i in 0..s.tabs.len() { if same(x, s.tabs[i].el) { s.tab_off = s.tabs[i].el; break } }
+    let c = winda.sys.Api.calloc(1, 8)
+    let _ = winda.sys.Api.cursor_pos(c)
+    s.tab_off_at = winda.sys.r64(c)
+    winda.sys.Api.free(c)
     winda.sys.release(x)
 }
 
 /// Opens a tab that another window handed over.
 pub fn tab_given(mut s: State, move place: str) needs { std.Unsafe, Os } { add_tab(mut s, place) }
 
-priv fn tear(mut s: State, i: u64) needs { std.Unsafe, Os } {
+/// Moves a tab to the window at a screen point, or to a new one there.
+priv fn tear(mut s: State, i: u64, from: u64) needs { std.Unsafe, Os } {
     let c = winda.sys.Api.calloc(1, 8)
-    let _ = winda.sys.Api.cursor_pos(c)
-    if winda.shell.give_tab(s.tabs[i].place, s.hwnd, winda.sys.r64(c)) {
+    winda.sys.w64(c, from)
+    if winda.shell.give_tab(s.tabs[i].place, s.hwnd, from) {
         winda.sys.Api.free(c)
         // The last tab takes its window with it.
         close_tab(mut s, i)
@@ -4266,6 +4274,11 @@ priv fn shade(s: State, container: u64) needs { std.Unsafe, Os } {
 }
 
 priv fn tick(mut s: State) needs { std.Unsafe, Os } {
+    if s.tab_off != 0 {
+        let off = s.tab_off
+        s.tab_off = 0
+        for i in 0..s.tabs.len() { if s.tabs[i].el == off { tear(mut s, i, s.tab_off_at); return } }
+    }
     if s.classic > 1 { s.classic -= 1 }
     if s.rename_at is .Some(_) { rename_fit(mut s) }
     tip_tick(mut s)
