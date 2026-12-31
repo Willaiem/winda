@@ -11,6 +11,16 @@ priv const LEFT: u64 = 32
 priv const THREADS: u64 = 40
 priv const LANES: u64 = 48
 priv const LETTERS: u64 = 56
+// Only hits on this drive count, or 0; the path of the saved list, or 0; whether this job saved it; whether it goes on without a window; whether it comes from the saved list.
+priv const ONLY: u64 = 64
+priv const FILE: u64 = 72
+priv const SAVED: u64 = 80
+priv const ALONE: u64 = 88
+priv const OLD: u64 = 96
+/// The open saved list, how many threads have read their part, and whether one was bad.
+priv const OPEN: u64 = 104
+priv const READ: u64 = 112
+priv const BAD: u64 = 120
 priv const QUERY: u64 = 128
 priv const QUERY_SIZE: u64 = 2048
 // A lane is a queue of folders: [folders, first, end, being listed, committed]. A hard disk has a lane with one thread, as its head would jump between threads.
@@ -29,6 +39,10 @@ priv const FOLDER: u64 = 1
 priv const HIDDEN: u64 = 2
 priv const WIDE: u64 = 4
 priv const ROOT: u64 = 8
+/// A drive of the saved list that is not there now, or on the network, where a missing one takes long.
+priv const GONE: u64 = 16
+/// The start of a saved list: "winda" and the version of its form.
+priv const MARK: u64 = 0x3130616477696E77
 priv const MOST_NODES: u64 = 16000000
 priv const NAMES_ROOM: u64 = 0x40000000
 priv const STEP: u64 = 0x40000
@@ -50,13 +64,214 @@ priv fn commit(base: u64, need: u64, have: u64) -> bool needs { std.Unsafe, wind
     true
 }
 
-/// Starts to list the folders. `walk` is the address of the thread's function.
-pub fn begin(roots: Vec<str>, walk: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+/// A job without threads yet.
+priv fn job(only: u64, file: str) -> u64 needs { std.Unsafe, winda.sys.Api } {
     let j = winda.sys.Api.calloc(1, THREAD_AT + THREAD * MAX_THREADS)
     let letters = winda.sys.Api.calloc(65536, 2)
     for i in 1..65536 { winda.sys.w16(letters + i * 2, i.to_u16()) }
     let _ = winda.sys.Api.lower(letters + 2, 65535)
     put(j + LETTERS, letters)
+    put(j + ONLY, if only == 0 { 0 } else { r16(letters + only * 2) })
+    if file != "" { put(j + FILE, winda.sys.wide(file)) }
+    j
+}
+
+/// Makes `n` threads, of which the first `shared` have the first lane.
+priv fn threads(j: u64, n: u64, shared: u64) needs { std.Unsafe, winda.sys.Api } {
+    put(j + THREADS, n)
+    // The window counts as well.
+    put(j + LEFT, n + 1)
+    for i in 0..n {
+        let w = j + THREAD_AT + i * THREAD
+        put(w, j)
+        put(w + 8, i)
+        put(w + 16, if i < shared { 0 } else { i - shared + 1 })
+        put(w + 24, reserve(MOST_NODES * NODE))
+        put(w + 48, reserve(NAMES_ROOM))
+        put(w + 72, reserve(MOST_NODES * 4))
+    }
+}
+
+priv fn run(j: u64, walk: u64) needs { std.Unsafe, winda.sys.Api } {
+    for i in 0..get(j + THREADS) {
+        let h = winda.sys.Api.thread_new(0, 0, walk, j + THREAD_AT + i * THREAD, 0, 0)
+        if h == 0 { was_read(j, false); leave(j); continue }
+        // Below the window's own thread
+        let _ = winda.sys.Api.thread_rank(h, -1)
+        let _ = winda.sys.Api.handle_close(h)
+    }
+}
+
+/// Starts a job with the names of the saved list, or gives 0 without one.
+pub fn begin_saved(file: str, walk: u64, only: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let f = winda.sys.wide(file)
+    let h = winda.sys.Api.handle_open(f, 0x80000000, 7, 0, 3, 0, 0)
+    winda.sys.Api.free(f)
+    if h == 0xFFFFFFFFFFFFFFFF { return 0 }
+    let c = winda.sys.Api.calloc(1, 16 + 16 * MAX_THREADS)
+    let ok = read(h, 0, c, 16) && get(c) == MARK && get(c + 8) > 0 && get(c + 8) <= MAX_THREADS
+    let n = if ok { get(c + 8) } else { 0 }
+    ok = ok && read(h, 16, c + 16, n * 16)
+    // A file that was cut off is no good.
+    let size = 16 + n * 16
+    for i in 0..n {
+        let nodes = get(c + 16 + i * 16)
+        let names = get(c + 24 + i * 16)
+        if nodes >= MOST_NODES || names >= NAMES_ROOM { ok = false } else { size += nodes * NODE + names }
+    }
+    let real = winda.sys.Api.calloc(1, 8)
+    ok = ok && winda.sys.Api.file_size(h, real) != 0 && get(real) == size
+    winda.sys.Api.free(real)
+    winda.sys.Api.free(c)
+    if !ok { let _ = winda.sys.Api.handle_close(h); return 0 }
+    let j = job(only, file)
+    put(j + OLD, 1)
+    put(j + OPEN, h)
+    threads(j, n, n)
+    run(j, walk)
+    j
+}
+
+/// Reads from a place of its own, so that threads can share the file.
+priv fn read(h: u64, at: u64, to: u64, size: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    if size == 0 { return true }
+    let c = winda.sys.Api.calloc(1, 40)
+    put(c + 24, at)
+    let ok = winda.sys.Api.handle_read(h, to, size.to_u32(), c, c + 8) != 0 && winda.sys.r32(c).to_u64() == size
+    winda.sys.Api.free(c)
+    ok
+}
+
+/// Counts a part of the saved list as read. The last one closes the file.
+priv fn was_read(j: u64, good: bool) needs { std.Unsafe, winda.sys.Api } {
+    if get(j + OLD) == 0 { return }
+    winda.sys.Api.lock(j + LOCK)
+    put(j + READ, get(j + READ) + 1)
+    if !good { put(j + BAD, 1) }
+    if get(j + READ) == get(j + THREADS) { let _ = winda.sys.Api.handle_close(get(j + OPEN)); winda.sys.Api.wake_all(j + WAKE) }
+    winda.sys.Api.unlock(j + LOCK)
+}
+
+/// Reads a thread's part of the saved list. Every number in it is checked, since it is used as an address.
+priv fn recall(w: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    let j = get(w)
+    let h = get(j + OPEN)
+    let fine = false
+    let c = winda.sys.Api.calloc(1, 16 + 16 * MAX_THREADS)
+    let n = get(j + THREADS)
+    let me = get(w + 8)
+    if read(h, 0, c, 16 + n * 16) && get(c) == MARK && get(c + 8) == n {
+        let at = 16 + n * 16
+        for i in 0..me { at += get(c + 16 + i * 16) * NODE + get(c + 24 + i * 16) }
+        let nodes = get(c + 16 + me * 16)
+        let names = get(c + 24 + me * 16)
+        let to = get(w + 24)
+        if nodes < MOST_NODES && names < NAMES_ROOM && commit(to, nodes * NODE + 1, w + 40) && commit(get(w + 48), names + 1, w + 64) && read(h, at, to, nodes * NODE) && read(h, at + nodes * NODE, get(w + 48), names) {
+            let good = true
+            for i in 0..nodes {
+                let x = to + i * NODE
+                let flags = r16(x + 10)
+                let up = winda.sys.r32(x).to_u64()
+                if winda.sys.r32(x + 4).to_u64() + r16(x + 8) * (if flags & WIDE != 0 { 2 } else { 1 }) > names { good = false; break }
+                if flags & ROOT != 0 {
+                    // The name of a drive, such as C:
+                    let kind: u32 = 0
+                    if r16(x + 8) == 2 && flags & WIDE == 0 {
+                        let d = winda.sys.Api.calloc(4, 2)
+                        winda.sys.w16(d, r8(get(w + 48) + winda.sys.r32(x + 4).to_u64()).to_u16())
+                        winda.sys.w16(d + 2, 58)
+                        winda.sys.w16(d + 4, 92)
+                        kind = winda.sys.Api.drive_kind(d)
+                        winda.sys.Api.free(d)
+                    }
+                    if kind != 2 && kind != 3 { winda.sys.w16(x + 10, (flags | GONE).to_u16()) }
+                } else if (up >> 24) >= n || (up & 0xFFFFFF) >= get(c + 16 + (up >> 24) * 16) { good = false; break }
+            }
+            if good { put(w + 56, names); put(w + 32, nodes); fine = true }
+        }
+    }
+    winda.sys.Api.free(c)
+    fine
+}
+
+/// Writes the list to a new file, which then takes the place of the old one.
+priv fn store(j: u64) needs { std.Unsafe, winda.sys.Api } {
+    let len = winda.sys.Api.wide_len(get(j + FILE)).to_u64()
+    let part = winda.sys.Api.calloc(len + 24, 2)
+    let _ = winda.sys.Api.copy(part, get(j + FILE), len * 2)
+    // Another window may save at the same time, so the name has the number of the process.
+    winda.sys.w16(part + len * 2, 46)
+    let id = winda.sys.Api.process_id().to_u64()
+    for i in 0..10 { winda.sys.w16(part + (len + 1 + i) * 2, (48 + id % 10).to_u16()); id = id / 10 }
+    let h = winda.sys.Api.handle_open(part, 0x40000000, 0, 0, 2, 0, 0)
+    if h != 0xFFFFFFFFFFFFFFFF {
+        let n = get(j + THREADS)
+        let c = winda.sys.Api.calloc(1, 16 + 16 * MAX_THREADS)
+        put(c, MARK)
+        put(c + 8, n)
+        for i in 0..n { let w = j + THREAD_AT + i * THREAD; put(c + 16 + i * 16, get(w + 32)); put(c + 24 + i * 16, get(w + 56)) }
+        let ok = write(h, c, 16 + n * 16)
+        for i in 0..n {
+            let w = j + THREAD_AT + i * THREAD
+            ok = ok && get(j + STOP) == 0 && write(h, get(w + 24), get(w + 32) * NODE) && write(h, get(w + 48), get(w + 56))
+        }
+        winda.sys.Api.free(c)
+        let _ = winda.sys.Api.handle_close(h)
+        // MOVEFILE_REPLACE_EXISTING. A part of a list is of no use.
+        if !ok || winda.sys.Api.file_replace(part, get(j + FILE), 1) == 0 { let _ = winda.sys.Api.file_delete(part) }
+    }
+    winda.sys.Api.free(part)
+}
+
+priv fn write(h: u64, from: u64, size: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    if size == 0 { return true }
+    let c = winda.sys.Api.calloc(1, 8)
+    let ok = winda.sys.Api.handle_write(h, from, size.to_u32(), c, 0) != 0 && winda.sys.r32(c).to_u64() == size
+    winda.sys.Api.free(c)
+    ok
+}
+
+/// Lets a job list the rest and save it without the window. Without a file to save, it ends.
+pub fn part_with(j: u64) needs { std.Unsafe, winda.sys.Api } {
+    winda.sys.Api.lock(j + LOCK)
+    put(j + ALONE, 1)
+    winda.sys.Api.wake_all(j + WAKE)
+    winda.sys.Api.unlock(j + LOCK)
+}
+
+/// Takes a job back that still lists folders. Says if it could.
+pub fn take_back(j: u64, only: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    if j == 0 { return false }
+    winda.sys.Api.lock(j + LOCK)
+    let ok = get(j + SAVED) == 0 && get(j + STOP) == 0
+    if ok { put(j + ALONE, 0); put(j + ONLY, if only == 0 { 0 } else { r16(get(j + LETTERS) + only * 2) }) }
+    winda.sys.Api.unlock(j + LOCK)
+    ok
+}
+
+/// One thread less, or the window. The last one frees the rest, and the last thread the names.
+priv fn leave(j: u64) needs { std.Unsafe, winda.sys.Api } {
+    winda.sys.Api.lock(j + LOCK)
+    let left = get(j + LEFT) - 1
+    put(j + LEFT, left)
+    let names = left == 1 && get(j + ALONE) != 0
+    if names { drop_names(j) }
+    winda.sys.Api.unlock(j + LOCK)
+    if left == 0 { clean(j) }
+}
+
+priv fn drop_names(j: u64) needs { std.Unsafe, winda.sys.Api } {
+    for i in 0..get(j + THREADS) {
+        let w = j + THREAD_AT + i * THREAD
+        for k in [24u64, 48u64, 72u64] { if get(w + k) != 0 { let _ = winda.sys.Api.pages_free(get(w + k), 0, 0x8000); put(w + k, 0) } }
+        put(w + 32, 0)
+    }
+    for i in 0..get(j + LANES) { let l = j + LANE_AT + i * LANE; if get(l) != 0 { let _ = winda.sys.Api.pages_free(get(l), 0, 0x8000); put(l, 0) } }
+}
+
+/// Starts to list the folders. `walk` is the address of the thread's function. With a file, the list is saved there.
+pub fn begin(roots: Vec<str>, walk: u64, only: u64, file: str) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let j = job(only, file)
     let lanes: u64 = 1
     let slow: Vec<u64> = []
     for r in roots {
@@ -69,17 +284,7 @@ pub fn begin(roots: Vec<str>, walk: u64) -> u64 needs { std.Unsafe, winda.sys.Ap
     let shared = std.num.clamp(cores, 2, 8)
     if !slow.contains(0) { shared = 0 }
     let n = shared + lanes - 1
-    put(j + THREADS, n)
-    put(j + LEFT, n)
-    for i in 0..n {
-        let w = j + THREAD_AT + i * THREAD
-        put(w, j)
-        put(w + 8, i)
-        put(w + 16, if i < shared { 0 } else { i - shared + 1 })
-        put(w + 24, reserve(MOST_NODES * NODE))
-        put(w + 48, reserve(NAMES_ROOM))
-        put(w + 72, reserve(MOST_NODES * 4))
-    }
+    threads(j, n, shared)
     if n == 0 { return j }
     let first = j + THREAD_AT
     for i in 0..roots.len() {
@@ -91,13 +296,7 @@ pub fn begin(roots: Vec<str>, walk: u64) -> u64 needs { std.Unsafe, winda.sys.Ap
         winda.sys.Api.free(t)
         if id != NO_PARENT { enqueue(j, slow[i], id) }
     }
-    for i in 0..n {
-        let h = winda.sys.Api.thread_new(0, 0, walk, j + THREAD_AT + i * THREAD, 0, 0)
-        if h == 0 { put(j + LEFT, get(j + LEFT) - 1); continue }
-        // Below the window's own thread
-        let _ = winda.sys.Api.thread_rank(h, -1)
-        let _ = winda.sys.Api.handle_close(h)
-    }
+    run(j, walk)
     j
 }
 
@@ -160,17 +359,13 @@ pub fn end(j: u64) needs { std.Unsafe, winda.sys.Api } {
     winda.sys.Api.lock(j + LOCK)
     put(j + STOP, 1)
     winda.sys.Api.wake_all(j + WAKE)
-    let left = get(j + LEFT)
     winda.sys.Api.unlock(j + LOCK)
-    if left == 0 { clean(j) }
+    leave(j)
 }
 
 priv fn clean(j: u64) needs { std.Unsafe, winda.sys.Api } {
-    for i in 0..get(j + THREADS) {
-        let w = j + THREAD_AT + i * THREAD
-        for k in [24u64, 48u64, 72u64] { let _ = winda.sys.Api.pages_free(get(w + k), 0, 0x8000) }
-    }
-    for i in 0..get(j + LANES) { let _ = winda.sys.Api.pages_free(get(j + LANE_AT + i * LANE), 0, 0x8000) }
+    drop_names(j)
+    winda.sys.Api.free(get(j + FILE))
     winda.sys.Api.free(get(j + LETTERS))
     winda.sys.Api.free(j)
 }
@@ -201,7 +396,8 @@ pub fn take(j: u64, most: u64) -> Vec<(str, bool)> needs { std.Unsafe, winda.sys
 /// Whether every folder is listed and every name looked at, and how many hits there are.
 pub fn progress(j: u64) -> (bool, u64) needs { std.Unsafe, winda.sys.Api } {
     winda.sys.Api.lock(j + LOCK)
-    let done = listed(j)
+    // The saved list has to be read first.
+    let done = listed(j) && (get(j + OLD) == 0 || get(j + READ) == get(j + THREADS))
     let hits: u64 = 0
     for i in 0..get(j + THREADS) {
         let w = j + THREAD_AT + i * THREAD
@@ -302,6 +498,14 @@ pub fn work(w: u64) needs { std.Unsafe, winda.sys.Api } {
     let subs = winda.sys.Api.calloc(1, 0x8000)
     // No boxes about drives without a disk
     let _ = winda.sys.Api.thread_errors(1, 0)
+    if get(j + OLD) != 0 {
+        was_read(j, recall(w))
+        // The parts point into each other, so none is of use before all are there.
+        winda.sys.Api.lock(j + LOCK)
+        while get(j + READ) < get(j + THREADS) { let _ = winda.sys.Api.wait_wake(j + WAKE, j + LOCK, 0xFFFFFFFF, 0) }
+        if get(j + BAD) != 0 { put(w + 32, 0) }
+        winda.sys.Api.unlock(j + LOCK)
+    }
     loop {
         // Look through the names that are new for this query
         let n = get(w + 32)
@@ -317,8 +521,10 @@ pub fn work(w: u64) needs { std.Unsafe, winda.sys.Api } {
         }
         winda.sys.Api.lock(j + LOCK)
         let dir = NO_PARENT
+        let saver = false
+        let last = false
         loop {
-            if get(j + STOP) != 0 { break }
+            if get(j + STOP) != 0 { last = true; break }
             if get(w + 96) != get(j + ROUND) {
                 let _ = winda.sys.Api.copy(q, j + QUERY, QUERY_SIZE)
                 put(w + 96, get(j + ROUND))
@@ -334,19 +540,26 @@ pub fn work(w: u64) needs { std.Unsafe, winda.sys.Api } {
                 put(l + 24, get(l + 24) + 1)
                 break
             }
+            // Everything is listed. One thread saves it.
+            if listed(j) && get(j + OLD) == 0 {
+                if get(j + SAVED) == 0 && get(j + FILE) != 0 { put(j + SAVED, 1); saver = true; break }
+                if get(j + ALONE) != 0 { last = true; break }
+            }
             let _ = winda.sys.Api.wait_wake(j + WAKE, j + LOCK, 0xFFFFFFFF, 0)
         }
-        let stop = get(j + STOP) != 0
         winda.sys.Api.unlock(j + LOCK)
-        if stop { break }
+        if last { break }
+        if saver {
+            store(j)
+            winda.sys.Api.lock(j + LOCK)
+            winda.sys.Api.wake_all(j + WAKE)
+            winda.sys.Api.unlock(j + LOCK)
+            continue
+        }
         if dir != NO_PARENT { list(w, l, dir, buf, path, subs) }
     }
     for p in [q, buf, path, subs] { winda.sys.Api.free(p) }
-    winda.sys.Api.lock(j + LOCK)
-    let left = get(j + LEFT) - 1
-    put(j + LEFT, left)
-    winda.sys.Api.unlock(j + LOCK)
-    if left == 0 { clean(j) }
+    leave(j)
 }
 
 /// Hands folders to the lane's threads. With `done`, the folder they were in is finished.
@@ -411,12 +624,28 @@ priv fn look(w: u64, q: u64, from: u64, to: u64, count: u64) -> u64 needs { std.
     for i in from..to {
         let x = nodes + i * NODE
         let flags = r16(x + 10)
-        if flags & ROOT != 0 || !fits(names + winda.sys.r32(x + 4).to_u64(), r16(x + 8), flags & WIDE != 0, q, letters) { continue }
+        if flags & ROOT != 0 || !fits(names + winda.sys.r32(x + 4).to_u64(), r16(x + 8), flags & WIDE != 0, q, letters) || !counts(get(w), me | i) { continue }
         if !commit(get(w + 72), (hits + 1) * 4, w + 88) { break }
         winda.sys.w32(get(w + 72) + hits * 4, (me | i).to_u32())
         hits += 1
     }
     hits
+}
+
+/// Whether an item is on a drive that the search is for.
+priv fn counts(j: u64, id: u64) -> bool needs { std.Unsafe } {
+    let only = get(j + ONLY)
+    if only == 0 && get(j + OLD) == 0 { return true }
+    let i = id
+    // A saved list could have a circle of folders.
+    for _ in 0..2000 {
+        let x = node(j, i)
+        let flags = r16(x + 10)
+        if flags & ROOT == 0 { i = winda.sys.r32(x).to_u64(); continue }
+        if flags & GONE != 0 { return false }
+        return only == 0 || letter(get(j + THREAD_AT + (i >> 24) * THREAD + 48) + winda.sys.r32(x + 4).to_u64(), 0, flags & WIDE != 0, get(j + LETTERS)) == only
+    }
+    false
 }
 
 priv fn letter(name: u64, i: u64, wide: bool, letters: u64) -> u64 needs { std.Unsafe } { r16(letters + (if wide { r16(name + i * 2) } else { r8(name + i) }) * 2) }
@@ -479,4 +708,12 @@ pub fn drives() -> Vec<str> needs { std.Unsafe, winda.sys.Api } {
         if kind == 2 || kind == 3 || kind == 4 { out.push("$letter:") }
     }
     out
+}
+
+/// Whether a drive is part of the list of all drives: a fixed or removable one.
+pub fn steady(root: str) -> bool needs { std.Unsafe, winda.sys.Api } {
+    let w = winda.sys.wide(root)
+    let kind = winda.sys.Api.drive_kind(w)
+    winda.sys.Api.free(w)
+    kind == 2 || kind == 3
 }

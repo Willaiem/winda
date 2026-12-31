@@ -415,6 +415,13 @@ pub struct State {
     /// The address of the function that the threads of a search run, the search, and the text it was asked for.
     pub walk: u64 = 0
     job: u64 = 0
+    /// The search in the saved list, whether the job covers all drives, a job of all drives that goes on by itself, and paths that were shown already.
+    old_job: u64 = 0
+    whole: bool = false
+    alone: u64 = 0
+    met: std.Set<str> = std.Set.new()
+    /// Whether the age of the saved list was looked at.
+    aged: bool = false
     asked: str = ""
     /// Ticks until the text in the search box is looked for, whether hits may still come, ticks since it began, and whether the list still shows what was there before.
     type_in: u64 = 0
@@ -4652,7 +4659,7 @@ priv fn rest(mut s: State) needs { std.Unsafe, Os } {
     if busy { wake(mut s); return }
     if s.slow || s.timer == 0 { return }
     s.quiet += 1
-    if s.quiet >= 75 { s.slow = true; pace(s, 1600000) }
+    if s.quiet >= 75 { s.slow = true; pace(s, 1600000); if !s.aged { keep_list(mut s) } }
 }
 
 priv fn tick(mut s: State) needs { std.Unsafe, Os } {
@@ -5160,7 +5167,10 @@ priv fn drop_mark(mut s: State, row: u64) needs { std.Unsafe, Os } {
 priv fn drop_search(mut s: State) needs { std.Unsafe, Os } {
     for f in s.search_todo { winda.sys.release(f) }
     s.search_todo = []
-    winda.search.end(s.job)
+    winda.search.end(s.old_job)
+    s.old_job = 0
+    // A list of all drives is finished and saved, for the next search.
+    if s.job != 0 && s.whole { winda.search.end(s.alone); s.alone = s.job; winda.search.part_with(s.job) } else { winda.search.end(s.job) }
     s.job = 0
     s.asked = ""
     s.type_in = 0
@@ -5171,6 +5181,37 @@ priv fn drop_search(mut s: State) needs { std.Unsafe, Os } {
     s.hits = 0
     for e in s.waiting { winda.sys.release(e.item) }
     s.waiting = []
+}
+
+/// The file with the names of all drives. With `make`, its folder is made if it is missing.
+priv fn list_file(make: bool) -> str needs { std.Unsafe, Os } {
+    let f = winda.shell.open("shell:Local AppData") ?? 0
+    if f == 0 { return "" }
+    let dir = "${winda.shell.path(f)}\\winda"
+    winda.sys.release(f)
+    if make { let w = winda.sys.wide(dir); let _ = winda.sys.Api.folder_new(w, 0); winda.sys.Api.free(w) }
+    "$dir\\names.bin"
+}
+
+/// Makes the list of names once the window is quiet, if there is none or it is older than a day.
+priv fn keep_list(mut s: State) needs { std.Unsafe, Os } {
+    s.aged = true
+    if s.job != 0 || s.alone != 0 { return }
+    let file = list_file(true)
+    if file == "" { return }
+    let f = winda.shell.open(file) ?? 0
+    if f != 0 {
+        let at = winda.shell.moment(f, winda.shell.COL_DATE)
+        winda.sys.release(f)
+        let c = winda.sys.Api.calloc(1, 8)
+        winda.sys.Api.now(c)
+        let now = winda.sys.r64(c)
+        winda.sys.Api.free(c)
+        // In units of 100 ns
+        if at + 864_000_000_000 > now { return }
+    }
+    s.alone = winda.search.begin(winda.search.drives(), s.walk, 0, file)
+    winda.search.part_with(s.alone)
 }
 
 /// The folders that a search from a place goes through. A place without any is not on a disk.
@@ -5207,19 +5248,30 @@ priv fn search(mut s: State) needs { std.Unsafe, Os } {
     s.query = std.text.lower(q)
     results_head(mut s, q)
     s.hunted = 0
+    s.met = std.Set.new()
     s.hunt_id += 1
     s.paths = []
     s.hits = 0
     for e in s.waiting { winda.sys.release(e.item) }
     s.waiting = []
     if s.job == 0 {
+        let place = s.tabs[s.cur].place
+        let path = winda.shell.path(s.folder)
+        // A drive by itself, such as C:\\, uses the saved list of all drives, but only that drive is listed again.
+        let drive = path.len() == 3 && path.byte(1) == ':' && !in_zip(place) && winda.search.steady(path)
+        let only: u64 = if drive { path.byte(0).to_u64() } else { 0 }
         let roots = search_roots(s)
+        s.whole = path == "" && roots.len() > 0
         if roots.len() == 0 {
             for f in s.search_todo { winda.sys.release(f) }
             s.search_todo = [winda.shell.open(s.tabs[s.cur].place) ?? 0]
-        } else { s.job = winda.search.begin(roots, s.walk) }
+        } else if s.whole {
+            let file = list_file(true)
+            if winda.search.take_back(s.alone, 0) { s.job = s.alone; s.alone = 0 } else { s.job = winda.search.begin(roots, s.walk, 0, file) }
+        } else { s.job = winda.search.begin(roots, s.walk, 0, "") }
+        if s.whole || drive { s.old_job = winda.search.begin_saved(list_file(false), s.walk, only) }
     }
-    if s.job != 0 { s.hunting = true; winda.search.ask(s.job, q) }
+    if s.job != 0 { s.hunting = true; winda.search.ask(s.job, q); if s.old_job != 0 { winda.search.ask(s.old_job, q) } }
     // The other rows of the new view cannot show what the folder had.
     if first || s.job == 0 { take_items(mut s, []); layout(mut s); fill_list(mut s, true); history(s) } else { s.stale = true }
 }
@@ -5252,15 +5304,20 @@ priv fn hunt(mut s: State) needs { std.Unsafe, Os } {
     // A tick that came while items are made would make the same ones again.
     if s.fetching { return }
     let state = winda.search.progress(s.job)
-    s.hits = state.1
+    let old: (bool, u64) = if s.old_job != 0 { winda.search.progress(s.old_job) } else { (true, 0) }
+    s.hits = std.num.max(state.1, old.1)
     s.hunted += 1
     let have = s.waiting.len() + (if s.stale { 0 } else { s.items.len() })
     if have >= MOST_HITS { s.paths = []; s.all_listed = true } else {
-        s.all_listed = state.0
-        if s.paths.len() == 0 { for h in winda.search.take(s.job, 200) { if !h.1 || s.hidden { s.paths.push(h.0.clone()) } } }
+        s.all_listed = state.0 && old.0
+        // The saved list first, as it is there at once. The new one adds what it lacks, and items that are gone cannot be made.
+        for j in [s.old_job, s.job] {
+            if j == 0 || s.paths.len() > 0 { continue }
+            for h in winda.search.take(j, 200) { if (!h.1 || s.hidden) && (s.old_job == 0 || s.met.insert(h.0.clone())) { s.paths.push(h.0.clone()) } }
+        }
         while have + s.paths.len() > MOST_HITS { let _ = (try s.paths.pop()).ok() }
         // Hidden hits may have filled all 200 places, so only a take without hits is the last.
-        if s.paths.len() == 0 && state.0 && winda.search.untaken(s.job) { s.all_listed = false }
+        if s.all_listed && s.paths.len() == 0 && (winda.search.untaken(s.job) || s.old_job != 0 && winda.search.untaken(s.old_job)) { s.all_listed = false }
     }
     s.fetch = true
     s.fetching = true
@@ -5289,7 +5346,11 @@ pub fn fetched(mut s: State, id: u64, items: Vec<winda.shell.Entry>, used: u64) 
     if s.hunt_id != id || !s.hunting { for x in items { winda.sys.release(x.item) }; return }
     s.paths = [s.paths[i].clone() for i in used..s.paths.len()]
     for x in items { s.waiting.push(copy_entry(x)) }
-    if s.all_listed && s.paths.len() == 0 { s.hunting = false }
+    if s.all_listed && s.paths.len() == 0 {
+        s.hunting = false
+        // The new list has everything now, so the saved one can go.
+        if s.old_job != 0 && winda.search.progress(s.job).0 { winda.search.end(s.old_job); s.old_job = 0 }
+    }
     // The results of the last text stay until there are new ones, or for a third of a second.
     let swap = s.stale && (s.waiting.len() > 0 || !s.hunting || s.hunted > 8)
     if !swap {
