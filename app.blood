@@ -54,6 +54,7 @@ const EV_SIFT_SHUT: u64 = 39
 const EV_LIT: u64 = 40
 const EV_WHEEL: u64 = 41
 const EV_TAB_DRAG: u64 = 42
+const EV_TYPED: u64 = 43
 const TAB: str = "<TabViewItem><TabViewItem.IconSource><ImageIconSource/></TabViewItem.IconSource></TabViewItem>"
 
 // Commands, the argument of `EV_ACT`.
@@ -138,6 +139,7 @@ const GROUP_SUB: u64 = 162
 const NEW_SUB: u64 = 163
 const EMPTY_BIN: u64 = 164
 const RESTORE_ALL: u64 = 165
+const CLOSE_SEARCH: u64 = 171
 const RESTORE: u64 = 166
 const NEW_ITEM: u64 = 200
 const EXTENSION: u64 = 400
@@ -410,6 +412,26 @@ pub struct State {
     /// Ticks until the width of the navigation pane is saved.
     nav_save: u64 = 0
     search_todo: Vec<u64> = []
+    /// The address of the function that the threads of a search run, the search, and the text it was asked for.
+    pub walk: u64 = 0
+    job: u64 = 0
+    asked: str = ""
+    /// Ticks until the text in the search box is looked for, whether hits may still come, ticks since it began, and whether the list still shows what was there before.
+    type_in: u64 = 0
+    hunting: bool = false
+    hunted: u64 = 0
+    stale: bool = false
+    /// The grouping of the folder, which search results do not have.
+    group_was: u32 = 0
+    /// How many items fit the search, and those that wait to be shown.
+    hits: u64 = 0
+    waiting: Vec<winda.shell.Entry> = []
+    /// Paths that need items, whether the caller makes them next, the number of the search, and whether the search has no more paths.
+    pub paths: Vec<str> = []
+    pub fetch: bool = false
+    pub hunt_id: u64 = 0
+    all_listed: bool = false
+    fetching: bool = false
     subfolders: Vec<str> = []
 }
 
@@ -461,7 +483,8 @@ priv fn hit(s: State, args: u64) -> Option<u64> needs { std.Unsafe, Os } {
 
 /// Every folder keeps the view chosen for it. This PC starts with tiles.
 priv fn mode(s: State) -> u64 {
-    if s.tabs.len() == 0 || s.query != "" { return DETAILS }
+    if s.tabs.len() == 0 { return DETAILS }
+    if s.query != "" { return CONTENT }
     let p = s.tabs[s.cur].place
     if p.starts_with(HOME) { return HOME_PAGE }
     if (p == ROOT || p == LIBRARIES || p.starts_with(NETWORK)) && !s.modes.contains(p) { return TILES }
@@ -546,7 +569,7 @@ priv fn compose(class: str, iid: str) -> u64 needs { std.Unsafe, Os } fails { wi
 priv fn wire(mut s: State) needs { std.Unsafe, Os } {
     let buttons: Vec<(str, u64)> = [
         ("Back", BACK), ("Forward", FORWARD), ("Up", UP), ("Refresh", REFRESH), ("New", NEW), ("Cut", CUT), ("Copy", COPY), ("Paste", PASTE), ("Rename", RENAME),
-        ("Share", SHARE), ("Delete", DELETE), ("Sort", SORT), ("View", VIEW), ("More", MORE), ("Preview", PREVIEW), ("Wallpaper", WALLPAPER), ("Extract", EXTRACT), ("NetText", NET_OPEN), ("NetClose", NET_CLOSE), ("TurnLeft", TURN_LEFT), ("InfoShare", SHARE), ("InfoProperties", PROPERTIES), ("ToDetails", MODE + DETAILS), ("ToLarge", MODE + LARGE),
+        ("Share", SHARE), ("Delete", DELETE), ("Sort", SORT), ("View", VIEW), ("More", MORE), ("Preview", PREVIEW), ("Wallpaper", WALLPAPER), ("Extract", EXTRACT), ("NetText", NET_OPEN), ("NetClose", NET_CLOSE), ("TurnLeft", TURN_LEFT), ("CloseSearch", CLOSE_SEARCH), ("InfoShare", SHARE), ("InfoProperties", PROPERTIES), ("ToDetails", MODE + DETAILS), ("ToLarge", MODE + LARGE),
     ]
     for b in buttons { on_click(s, el(s, b.0), EV_ACT, b.1) }
     let ue = winda.api.UI_ELEMENT
@@ -585,6 +608,7 @@ priv fn wire(mut s: State) needs { std.Unsafe, Os } {
     on(s, s.tabs_el, winda.api.TAB_VIEW, winda.api.TAB_VIEW_ADD_TAB_CLOSE_REQUESTED, EV_TAB_CLOSE, 0)
     on(s, el(s, "Split"), winda.api.THUMB, winda.api.THUMB_ADD_DRAG_DELTA, EV_NAV_DRAG, 0)
     on(s, el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_ADD_QUERY_SUBMITTED, EV_SEARCH, 0)
+    on(s, el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_ADD_TEXT_CHANGED, EV_TYPED, 0)
     let q = winda.sys.get(s.win, winda.api.WINDOW_GET_DISPATCHER_QUEUE) ?? 0
     let timer = winda.sys.get(q, winda.api.DISPATCHER_QUEUE_CREATE_TIMER) ?? 0
     // 40 ms, in units of 100 ns.
@@ -648,7 +672,8 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
             grid_width(c, s.nav_w)
             s.nav_save = 10
         }
-        22 => search(mut s)
+        22 => { s.type_in = 0; search(mut s) }
+        43 => s.type_in = 4
         23 => rename_key(mut s, args)
         24 => rename_done(mut s, true)
         25 => { let p = s.subfolders[arg].clone(); go(mut s, p) }
@@ -895,7 +920,7 @@ priv fn name_at(place: str) -> str needs { std.Unsafe, Os } {
 }
 
 priv fn history(s: State) needs { std.Unsafe, Os } {
-    winda.ui.able(el(s, "Back"), s.tabs[s.cur].back.len() > 0 || s.sifts.len() > 0)
+    winda.ui.able(el(s, "Back"), s.tabs[s.cur].back.len() > 0 || s.sifts.len() > 0 || s.query != "")
     winda.ui.able(el(s, "Forward"), s.tabs[s.cur].fwd.len() > 0)
     let tab = s.tabs[s.cur]
     if tab.back.len() > 0 { let n = name_at(tab.back[tab.back.len() - 1]); winda.ui.text(el(s, "BackTip"), t(s, "Back to $n", "Wstecz do: $n")) }
@@ -992,6 +1017,7 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     winda.sys.release(s.folder)
     s.folder = folder
     s.late = []
+    if s.query != "" { s.group = s.group_was }
     s.query = ""
     s.focus = true
     s.last_on = 0
@@ -1210,7 +1236,7 @@ priv fn fill_list(mut s: State, from_top: bool) needs { std.Unsafe, Os } {
     if uneven(s) { s.await_tiles = 50 }
     let e = el(s, "Empty")
     winda.ui.show(e, s.items.len() == 0)
-    if s.items.len() == 0 { winda.ui.text(e, if s.query == "" { t(s, "This folder is empty.", "Ten folder jest pusty.") } else { t(s, "No items match your search.", "Żadne elementy nie pasują do kryteriów wyszukiwania.") }) }
+    if s.items.len() == 0 { winda.ui.text(e, if s.hunting { t(s, "Searching...", "Trwa wyszukiwanie...") } else if s.query == "" { t(s, "This folder is empty.", "Ten folder jest pusty.") } else { t(s, "No items match your search.", "Żadne elementy nie pasują do kryteriów wyszukiwania.") }) }
     status(s)
 }
 
@@ -1853,11 +1879,17 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
             let dims = if s.items[n].folder { "" } else { winda.shell.shown(item, winda.shell.COL_DIMENSIONS) }
             // Text files show no type, and pictures show it in the middle, over their dimensions.
             let plain = s.items[n].folder || dims != "" || low.ends_with(".txt") || low.ends_with(".csv")
+            let more = winda.ui.child(r, 8)
+            winda.ui.show(more, s.query != "")
+            if s.query != "" { for i in 2..7 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }; found_facts(s, more, n, own, plain, size) }
+            winda.sys.release(more)
+            if s.query == "" {
             fact(r, 5, title(s, winda.shell.COL_TYPE), if dims == "" { "" } else { s.items[n].type_name.clone() })
             fact(r, 6, t(s, "Dimensions", "Wymiary"), dims)
             fact(r, 2, title(s, winda.shell.COL_TYPE), if plain { "" } else { s.items[n].type_name.clone() })
             fact(r, 3, title(s, winda.shell.COL_SIZE), size)
             fact(r, 4, title(s, winda.shell.COL_DATE), if dims != "" { "" } else { winda.shell.shown(item, winda.shell.COL_DATE) })
+            }
         }
         winda.ui.set_f(img, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, px)
         winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, icon(mut s, item, px))
@@ -1866,6 +1898,53 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
     winda.sys.release(name)
     winda.sys.release(img)
     winda.sys.release(r)
+}
+
+/// The lines of a search result. Folders and plain files have their folder in the middle, others under the name.
+priv fn found_facts(s: State, g: u64, n: u64, own: f64, plain: bool, size: str) needs { std.Unsafe, Os } {
+    let item = s.items[n].item
+    let past = if s.boxes { 26.0 } else { 0.0 }
+    let part = std.num.max((own - 98.0) / 3.0, 60.0)
+    let mid = 72.0 + part
+    let end = mid + part
+    let name = shown_name(s, n)
+    let hit = first_word(name, s.query)
+    let mark = winda.ui.child(g, 0)
+    winda.ui.show(mark, hit.1 > hit.0)
+    if hit.1 > hit.0 {
+        let w = widths_of([name[0..hit.0].clone(), name[0..hit.1].clone()], 15)
+        margins(mark, 70.0 + past + w[0], 3.0, 0.0)
+        winda.ui.width(mark, w[1] - w[0] + 4.0)
+    }
+    winda.sys.release(mark)
+    let place = winda.shell.shown(item, winda.shell.COL_FOLDER)
+    let date = winda.shell.shown(item, winda.shell.COL_DATE)
+    fact(g, 1, title(s, winda.shell.COL_DATE), if plain { date.clone() } else { "" })
+    fact(g, 4, title(s, winda.shell.COL_TYPE), if plain { "" } else { s.items[n].type_name.clone() })
+    fact(g, 5, title(s, if plain { winda.shell.COL_SIZE } else { winda.shell.COL_DATE }), if plain { size.clone() } else { date })
+    fact(g, 6, title(s, winda.shell.COL_SIZE), if plain { "" } else { size.clone() })
+    let texts = [if plain { "" } else { place.clone() }, if plain { place } else { "" }]
+    for i in 0..2 { let c = winda.ui.child(g, 2 + i); winda.ui.text(c, texts[i]); winda.ui.width(c, if i == 0 || size != "" { part - 14.0 } else { part * 2.0 - 14.0 }); winda.sys.release(c) }
+    let spots: Vec<(u64, f64, f64)> = [(1, 72.0 + past, 25.0), (2, 72.0 + past, 25.0), (3, mid, 8.0), (4, mid, 25.0), (5, end, 8.0), (6, end, 25.0)]
+    for p in spots { let c = winda.ui.child(g, p.0); margins(c, p.1, p.2, 0.0); winda.sys.release(c) }
+}
+
+/// Where the first word of a query stands in a name. Patterns have no place.
+priv fn first_word(name: str, query: str) -> (u64, u64) {
+    let low = std.text.lower(name)
+    // A few letters change their size in small letters. Then nothing is marked.
+    if low.len() != name.len() { return (0, 0) }
+    for w in query.replace("\"", "").split(" ") {
+        if w == "" { continue }
+        let at = low.find(w) ?? continue
+        if name.is_char_boundary(at) && name.is_char_boundary(at + w.len()) { return (at, at + w.len()) }
+    }
+    (0, 0)
+}
+
+test "the place of a searched word" {
+    assert first_word("My Ala.txt", "ala") == (3, 6)
+    assert first_word("a.txt", "*.txt") == (0, 0)
 }
 
 /// Whether an item is the last of its group, or of the folder.
@@ -2547,6 +2626,7 @@ priv fn bar(s: State) -> (Vec<BarButton>, u64) needs { std.Unsafe, Os } {
         BarButton { name: "Sort", w: 103.0, act: SORT, icon: "SortBy" }, BarButton { name: "View", w: 114.0, act: VIEW, icon: "windows.iconsize.details" },
     ]
     if mode(s) == HOME_PAGE { all.push(BarButton { name: "Filter", w: 90.0, act: FILTER, icon: "SearchFilter" }) }
+    if s.query != "" { all.push(BarButton { name: "CloseSearch", w: 173.0, act: CLOSE_SEARCH, icon: "windows.searchclosetab" }) }
     if zip_of(s) != "" { all.push(BarButton { name: "Extract", w: 175.0, act: EXTRACT, icon: "windows.compressedfile.extract" }) }
     if s.look_of == BIN {
         all.push(BarButton { name: "EmptyBin", w: 131.0, act: EMPTY_BIN, icon: "windows.recyclebin.empty" })
@@ -2569,7 +2649,7 @@ priv fn bar(s: State) -> (Vec<BarButton>, u64) needs { std.Unsafe, Os } {
 /// Hides the buttons that do not fit. They are in the menu under "..." instead.
 priv fn fit_bar(s: State) needs { std.Unsafe, Os } {
     let b = bar(s)
-    for name in ["Cut", "Copy", "Paste", "Rename", "Share", "Delete", "Sort", "View", "Filter", "Extract", "EmptyBin", "RestoreAll", "Wallpaper", "TurnLeft"] {
+    for name in ["Cut", "Copy", "Paste", "Rename", "Share", "Delete", "Sort", "View", "Filter", "Extract", "EmptyBin", "RestoreAll", "Wallpaper", "TurnLeft", "CloseSearch"] {
         let on = false
         for i in 0..b.1 { on = on || b.0[i].name == name }
         winda.ui.show(el(s, name), on)
@@ -2599,7 +2679,7 @@ priv fn status(s: State) needs { std.Unsafe, Os } {
     winda.ui.enable(el(s, "Paste"), can_paste(s))
     fit_bar(s)
     let n = s.items.len()
-    winda.ui.text(el(s, "Status"), t(s, "$n ${if n == 1 { "item" } else { "items" }}", "Elementy: $n"))
+    if s.query != "" && n >= MOST_HITS && s.hits > n { winda.ui.text(el(s, "Status"), t(s, "First $n of ${s.hits} items", "Elementy: pierwsze $n z ${s.hits}")) } else { winda.ui.text(el(s, "Status"), t(s, "$n ${if n == 1 { "item" } else { "items" }}", "Elementy: $n")) }
     let text = ""
     if some {
         let k = sel.len()
@@ -3206,6 +3286,7 @@ priv fn open_more(s: State) needs { std.Unsafe, Os } {
             SORT => t(s, "Sort", "Sortuj")
             VIEW => t(s, "View", "Wyświetl")
             FILTER => t(s, "Filter", "Filtr")
+            CLOSE_SEARCH => t(s, "Close search", "Zamknij wyszukiwanie")
             EXTRACT => t(s, "Extract all", "Wyodrębnij wszystkie")
             WALLPAPER => t(s, "Set as background", "Ustaw jako tło")
             EMPTY_BIN => t(s, "Empty Recycle Bin", "Opróżnij Kosz")
@@ -3557,6 +3638,7 @@ priv fn act(mut s: State, a: u64) needs { std.Unsafe, Os } {
         }
         return
     }
+    if a == CLOSE_SEARCH || (a == BACK && s.query != "") { close_search(mut s); return }
     if a == CUSTOMIZE { winda.shell.customize(winda.shell.path(s.folder), s.pl, s.hwnd); return }
     if a >= NEW_ITEM { create_from_menu(mut s, a - NEW_ITEM); return }
     if a >= MODE && a < MODE + 8 { set_mode(mut s, a - MODE); return }
@@ -4565,7 +4647,7 @@ priv fn pace(s: State, each: u64) needs { std.Unsafe, Os } {
 /// After 3 seconds without events, pointer moves or work the timer ticks every 160 ms instead of 40, which saves processor time.
 priv fn rest(mut s: State) needs { std.Unsafe, Os } {
     let at = pointer_at()
-    let busy = at != s.still_at || down(1) || down(2) || s.dirty > 0 || s.redraw || s.focus || s.next != "" || s.thumbs.len() > 0 || s.icon_todo.len() > 0 || s.search_todo.len() > 0 || s.await_tiles > 0 || s.view_in > 0 || s.rename_at.is_some() || s.tip_in > 0 || s.nav_seek
+    let busy = at != s.still_at || down(1) || down(2) || s.dirty > 0 || s.redraw || s.focus || s.next != "" || s.thumbs.len() > 0 || s.icon_todo.len() > 0 || s.search_todo.len() > 0 || s.hunting || s.type_in > 0 || s.await_tiles > 0 || s.view_in > 0 || s.rename_at.is_some() || s.tip_in > 0 || s.nav_seek
     s.still_at = at
     if busy { wake(mut s); return }
     if s.slow || s.timer == 0 { return }
@@ -4622,6 +4704,8 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.redraw { s.redraw = false; refill(mut s) } else if s.focus { s.focus = s.rename_at is .None && !focus_list(s) }
     // After the refill above, so that the rows it makes are filled on the next tick, when they exist.
     if s.next != "" { let p = std.mem.take(mut s.next); go_now(mut s, p); let n = std.mem.take(mut s.next_pick); if n != "" { select_name(mut s, n); } }
+    if s.type_in > 0 { s.type_in -= 1; if s.type_in == 0 { search(mut s) } }
+    if s.hunting { hunt(mut s) }
     if s.search_todo.len() > 0 { search_step(mut s); return }
     if s.watch != 0 && winda.sys.Api.wait(s.watch, 0) == 0 {
         let _ = winda.sys.Api.watch_next(s.watch)
@@ -5076,18 +5160,149 @@ priv fn drop_mark(mut s: State, row: u64) needs { std.Unsafe, Os } {
 priv fn drop_search(mut s: State) needs { std.Unsafe, Os } {
     for f in s.search_todo { winda.sys.release(f) }
     s.search_todo = []
+    winda.search.end(s.job)
+    s.job = 0
+    s.asked = ""
+    s.type_in = 0
+    s.hunting = false
+    s.stale = false
+    s.hunt_id += 1
+    s.paths = []
+    s.hits = 0
+    for e in s.waiting { winda.sys.release(e.item) }
+    s.waiting = []
 }
 
+/// The folders that a search from a place goes through. A place without any is not on a disk.
+priv fn search_roots(s: State) -> Vec<str> needs { std.Unsafe, Os } {
+    let place = s.tabs[s.cur].place
+    if place == COMPUTER || place.starts_with(HOME) || place.contains("{679F85CB-0220-4080-B29B-5540CC05AAB6}") { return winda.search.drives() }
+    let p = winda.shell.path(s.folder)
+    if p == "" || in_zip(place) || place == BIN { [] } else { [p] }
+}
+
+/// Goes back from the results to the folder.
+priv fn close_search(mut s: State) needs { std.Unsafe, Os } {
+    let here = s.tabs[s.cur].place.clone()
+    let _ = show_place(mut s, here)
+}
+
+/// Looks for the text in the search box. This runs while one types, as in File Explorer.
 priv fn search(mut s: State) needs { std.Unsafe, Os } {
     let q = winda.ui.get_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_GET_TEXT).trim()
-    let here = s.tabs[s.cur].place.clone()
-    if q == "" { let _ = show_place(mut s, here); return }
-    drop_search(mut s)
+    if q == "" {
+        // The box keeps the keyboard.
+        if s.query != "" { close_search(mut s); s.focus = false }
+        return
+    }
+    if s.asked == q { return }
+    let first = s.query == ""
+    if first {
+        s.group_was = s.group
+        s.group = 0
+        s.closed = []
+        sift_shut(mut s)
+    }
+    s.asked = q.clone()
     s.query = std.text.lower(q)
-    take_items(mut s, [])
-    s.search_todo = [winda.shell.open(here) ?? 0]
-    fill_list(mut s, true)
+    results_head(mut s, q)
+    s.hunted = 0
+    s.hunt_id += 1
+    s.paths = []
+    s.hits = 0
+    for e in s.waiting { winda.sys.release(e.item) }
+    s.waiting = []
+    if s.job == 0 {
+        let roots = search_roots(s)
+        if roots.len() == 0 {
+            for f in s.search_todo { winda.sys.release(f) }
+            s.search_todo = [winda.shell.open(s.tabs[s.cur].place) ?? 0]
+        } else { s.job = winda.search.begin(roots, s.walk) }
+    }
+    if s.job != 0 { s.hunting = true; winda.search.ask(s.job, q) }
+    // The other rows of the new view cannot show what the folder had.
+    if first || s.job == 0 { take_items(mut s, []); layout(mut s); fill_list(mut s, true); history(s) } else { s.stale = true }
 }
+
+/// The title and the address of search results.
+priv fn results_head(mut s: State, q: str) needs { std.Unsafe, Os } {
+    let folder = winda.shell.display_name(s.folder)
+    let name = t(s, "Search Results in $folder", "Wyniki wyszukiwania w folderze $folder")
+    let h = winda.ui.load("<TextBlock FontSize=\"12\" TextTrimming=\"CharacterEllipsis\" Text=\"${winda.ui.esc("$q - $name")}\"/>") ?? 0
+    winda.ui.set(s.tabs[s.cur].el, winda.api.TAB_VIEW_ITEM, winda.api.TAB_VIEW_ITEM_PUT_HEADER, h)
+    winda.sys.release(h)
+    winda.ui.set_s(s.win, winda.api.WINDOW, winda.api.WINDOW_PUT_TITLE, t(s, "$q - $name - File Explorer", "$q - $name — Eksplorator plików"))
+    let panel = el(s, "Crumbs")
+    let v = winda.ui.get(panel, winda.api.PANEL, winda.api.PANEL_GET_CHILDREN)
+    winda.ui.clear(v)
+    s.crumbs = [s.tabs[s.cur].place.clone()]
+    crumb(s, v, "<FontIcon Glyph=\"&#xE7F4;\" FontSize=\"15\"/>", EV_CRUMB, 0, "32")
+    crumb(s, v, "<FontIcon Glyph=\"&#xE76C;\" FontSize=\"10\" Margin=\"1,1,0,-1\"/>", EV_CRUMB, 0, "27")
+    crumb(s, v, "<TextBlock Text=\"${winda.ui.esc(name)}\"/>", EV_CRUMB, 0, "")
+    winda.sys.release(v)
+    winda.sys.release(panel)
+}
+
+/// The most results that are shown. Each is a row with an item of the shell.
+priv const MOST_HITS: u64 = 5000
+
+/// Takes hits from the search. Making their items lets the shell handle messages, so the caller does that while the state is back in its place.
+/// Otherwise a click in the meantime would be lost.
+priv fn hunt(mut s: State) needs { std.Unsafe, Os } {
+    // A tick that came while items are made would make the same ones again.
+    if s.fetching { return }
+    let state = winda.search.progress(s.job)
+    s.hits = state.1
+    s.hunted += 1
+    let have = s.waiting.len() + (if s.stale { 0 } else { s.items.len() })
+    if have >= MOST_HITS { s.paths = []; s.all_listed = true } else {
+        s.all_listed = state.0
+        if s.paths.len() == 0 { for h in winda.search.take(s.job, 200) { if !h.1 || s.hidden { s.paths.push(h.0.clone()) } } }
+        while have + s.paths.len() > MOST_HITS { let _ = (try s.paths.pop()).ok() }
+        // Hidden hits may have filled all 200 places, so only a take without hits is the last.
+        if s.paths.len() == 0 && state.0 && winda.search.untaken(s.job) { s.all_listed = false }
+    }
+    s.fetch = true
+    s.fetching = true
+}
+
+/// Makes items for paths for up to about 25 ms and gives how many paths that took.
+pub fn fetch_items(paths: Vec<str>) -> (Vec<winda.shell.Entry>, u64) needs { std.Unsafe, Os } {
+    let start = std.perf.now_ns()
+    let out: Vec<winda.shell.Entry> = []
+    let n: u64 = 0
+    while n < paths.len() && std.perf.now_ns() - start < 25_000_000 {
+        // Files may be gone since their folder was listed.
+        let item = winda.shell.open(paths[n]) ?? 0
+        n += 1
+        if item == 0 { continue }
+        let x = winda.shell.entry(item)
+        winda.shell.fill(mut x)
+        out.push(x)
+    }
+    (out, n)
+}
+
+/// Shows the items made for the search with the number `id`. Another one may have begun since.
+pub fn fetched(mut s: State, id: u64, items: Vec<winda.shell.Entry>, used: u64) needs { std.Unsafe, Os } {
+    s.fetching = false
+    if s.hunt_id != id || !s.hunting { for x in items { winda.sys.release(x.item) }; return }
+    s.paths = [s.paths[i].clone() for i in used..s.paths.len()]
+    for x in items { s.waiting.push(copy_entry(x)) }
+    if s.all_listed && s.paths.len() == 0 { s.hunting = false }
+    // The results of the last text stay until there are new ones, or for a third of a second.
+    let swap = s.stale && (s.waiting.len() > 0 || !s.hunting || s.hunted > 8)
+    if !swap {
+        if s.stale || (s.waiting.len() == 0 && s.hunting) { return }
+        // Drawing the list is the slow part, so later results come twice a second.
+        if s.hunting && s.items.len() > 0 && s.hunted % 12 != 0 { return }
+    }
+    if swap { s.stale = false; take_items(mut s, []) }
+    for x in std.mem.take(mut s.waiting) { s.items.push(copy_entry(x)) }
+    fill_list(mut s, swap)
+}
+
+priv fn copy_entry(e: winda.shell.Entry) -> winda.shell.Entry { winda.shell.Entry { item: e.item, name: e.name.clone(), folder: e.folder, hidden: e.hidden, size: e.size, date: e.date, type_name: e.type_name.clone() } }
 
 /// Searches folders for up to about 30 ms, then lets the window draw.
 priv fn search_step(mut s: State) needs { std.Unsafe, Os } {

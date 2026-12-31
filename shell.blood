@@ -37,6 +37,8 @@ pub const COL_DELETED: u32 = 4003
 pub const COL_LOCKED: u32 = 5002
 pub const COL_RATIO: u32 = 5004
 pub const COL_PACKED: u32 = 5006
+/// The folder an item is in, with the names Windows shows.
+pub const COL_FOLDER: u32 = 6006
 
 /// One file or folder. `item` is an owned `IShellItem2`.
 pub struct Entry {
@@ -63,8 +65,8 @@ priv fn key(pid: u32) -> u64 needs { std.Unsafe, winda.sys.Api } {
         winda.sys.Api.free(b)
         return k
     }
-    // Numbers from 1000 are document properties, 2000 is the size of a picture, 3000 is what a program says about itself, 4000 is where a deleted item came from, 5000 is about files in a ZIP.
-    let g = winda.sys.guid(if pid >= 5000 { "e88dcce0-b7b3-11d1-a9f0-00aa0060fa31" } else if pid >= 4000 { "9b174b33-40ff-11d2-a27e-00c04fc30871" } else if pid >= 3000 { "0cef7d53-fa64-11d1-a203-0000f81fedee" } else if pid >= 2000 { "6444048f-4c8b-11d1-8b70-080036b11a03" } else if pid >= 1000 { "f29f85e0-4ff9-1068-ab91-08002b27b3d9" } else { "b725f130-47ef-101a-a5f1-02608c9eebac" })
+    // Numbers from 1000 are document properties, 2000 is the size of a picture, 3000 is what a program says about itself, 4000 is where a deleted item came from, 5000 is about files in a ZIP, 6000 is about where an item is.
+    let g = winda.sys.guid(if pid >= 6000 { "e3e0584c-b788-4a5a-bb20-7f5a44c9acdd" } else if pid >= 5000 { "e88dcce0-b7b3-11d1-a9f0-00aa0060fa31" } else if pid >= 4000 { "9b174b33-40ff-11d2-a27e-00c04fc30871" } else if pid >= 3000 { "0cef7d53-fa64-11d1-a203-0000f81fedee" } else if pid >= 2000 { "6444048f-4c8b-11d1-8b70-080036b11a03" } else if pid >= 1000 { "f29f85e0-4ff9-1068-ab91-08002b27b3d9" } else { "b725f130-47ef-101a-a5f1-02608c9eebac" })
     winda.sys.w64(k, winda.sys.r64(g))
     winda.sys.w64(k + 8, winda.sys.r64(g + 8))
     winda.sys.w32(k + 16, pid % 1000)
@@ -698,7 +700,7 @@ pub fn attributes(item: u64, mask: u32) -> u32 needs { std.Unsafe, winda.sys.Api
     (winda.sys.get1(item, 6, mask.to_u64()) ?? 0).to_u32() & mask
 }
 
-priv fn entry(item: u64) -> Entry needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
+pub fn entry(item: u64) -> Entry needs { std.Unsafe, winda.sys.Api, winda.sys.Com } {
     let a = attributes(item, IS_FOLDER | IS_ARCHIVE | IS_HIDDEN)
     // A ZIP file is both a folder and a file; File Explorer sorts it with the files.
     let name = display_name(item)

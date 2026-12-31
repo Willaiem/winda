@@ -1,0 +1,482 @@
+/// Finds files by name. Threads list the folders and keep every name in memory, so another letter only has to look through memory.
+/// A search is one block, a "job", which its threads share. They use no memory of the language, only what is reserved here.
+namespace winda.search
+
+// The job: [lock, wake-up, query number, stop, threads left, threads, lanes, letters, folders listed, start]; then two queries, lanes, threads.
+priv const LOCK: u64 = 0
+priv const WAKE: u64 = 8
+priv const ROUND: u64 = 16
+priv const STOP: u64 = 24
+priv const LEFT: u64 = 32
+priv const THREADS: u64 = 40
+priv const LANES: u64 = 48
+priv const LETTERS: u64 = 56
+priv const QUERY: u64 = 128
+priv const QUERY_SIZE: u64 = 2048
+// A lane is a queue of folders: [folders, first, end, being listed, committed]. A hard disk has a lane with one thread, as its head would jump between threads.
+priv const LANE_AT: u64 = 2176
+priv const LANE: u64 = 40
+priv const MAX_LANES: u64 = 27
+// A thread: [job, number, lane, nodes, node count, nodes committed, names, names end, names committed, hits, hit count, hits committed, round, looked through, taken, idle, buffer].
+priv const THREAD_AT: u64 = 3328
+priv const THREAD: u64 = 136
+priv const MAX_THREADS: u64 = 48
+
+// A node: parent (4 bytes), place of the name (4), letters (2), flags (2).
+priv const NODE: u64 = 12
+priv const NO_PARENT: u64 = 0xFFFFFFFF
+priv const FOLDER: u64 = 1
+priv const HIDDEN: u64 = 2
+priv const WIDE: u64 = 4
+priv const ROOT: u64 = 8
+priv const MOST_NODES: u64 = 16000000
+priv const NAMES_ROOM: u64 = 0x40000000
+priv const STEP: u64 = 0x40000
+
+priv fn r16(p: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u16>(p).read().to_u64() }
+priv fn r8(p: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u8>(p).read().to_u64() }
+priv fn get(p: u64) -> u64 needs { std.Unsafe } { winda.sys.r64(p) }
+priv fn put(p: u64, v: u64) needs { std.Unsafe } { winda.sys.w64(p, v) }
+
+priv fn reserve(size: u64) -> u64 needs { winda.sys.Api } { winda.sys.Api.pages(0, size, 0x2000, 4) }
+
+/// Makes the first `need` bytes at `base` usable; `have` is the address of how many are.
+priv fn commit(base: u64, need: u64, have: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    let old = get(have)
+    if need <= old { return true }
+    let new = (need / STEP + 1) * STEP
+    if winda.sys.Api.pages(base + old, new - old, 0x1000, 4) == 0 { return false }
+    put(have, new)
+    true
+}
+
+/// Starts to list the folders. `walk` is the address of the thread's function.
+pub fn begin(roots: Vec<str>, walk: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let j = winda.sys.Api.calloc(1, THREAD_AT + THREAD * MAX_THREADS)
+    let letters = winda.sys.Api.calloc(65536, 2)
+    for i in 1..65536 { winda.sys.w16(letters + i * 2, i.to_u16()) }
+    let _ = winda.sys.Api.lower(letters + 2, 65535)
+    put(j + LETTERS, letters)
+    let lanes: u64 = 1
+    let slow: Vec<u64> = []
+    for r in roots {
+        if lanes < MAX_LANES && seeks(r) { slow.push(lanes); lanes += 1 } else { slow.push(0) }
+    }
+    put(j + LANES, lanes)
+    for i in 0..lanes { put(j + LANE_AT + i * LANE, reserve(MOST_NODES * 4)) }
+    let cores = winda.sys.Api.processors(0xFFFF).to_u64()
+    // More than 8 threads are no faster on a drive of 3 million files and use more of the processor.
+    let shared = std.num.clamp(cores, 2, 8)
+    if !slow.contains(0) { shared = 0 }
+    let n = shared + lanes - 1
+    put(j + THREADS, n)
+    put(j + LEFT, n)
+    for i in 0..n {
+        let w = j + THREAD_AT + i * THREAD
+        put(w, j)
+        put(w + 8, i)
+        put(w + 16, if i < shared { 0 } else { i - shared + 1 })
+        put(w + 24, reserve(MOST_NODES * NODE))
+        put(w + 48, reserve(NAMES_ROOM))
+        put(w + 72, reserve(MOST_NODES * 4))
+    }
+    if n == 0 { return j }
+    let first = j + THREAD_AT
+    for i in 0..roots.len() {
+        let t = winda.sys.wide(roots[i])
+        let len = winda.sys.Api.wide_len(t).to_u64()
+        // Without the last backslash
+        if len > 0 && r16(t + len * 2 - 2) == 92 { len -= 1 }
+        let id = add(first, NO_PARENT, t, len, FOLDER | ROOT)
+        winda.sys.Api.free(t)
+        if id != NO_PARENT { enqueue(j, slow[i], id) }
+    }
+    for i in 0..n {
+        let h = winda.sys.Api.thread_new(0, 0, walk, j + THREAD_AT + i * THREAD, 0, 0)
+        if h == 0 { put(j + LEFT, get(j + LEFT) - 1); continue }
+        // Below the window's own thread
+        let _ = winda.sys.Api.thread_rank(h, -1)
+        let _ = winda.sys.Api.handle_close(h)
+    }
+    j
+}
+
+/// Whether the drive of a path is a hard disk.
+priv fn seeks(path: str) -> bool needs { std.Unsafe, winda.sys.Api } {
+    if path.len() < 2 || path.byte(1) != ':' { return false }
+    let w = winda.sys.wide("\\\\.\\${path[0..2]}")
+    let h = winda.sys.Api.handle_open(w, 0, 3, 0, 3, 0, 0)
+    winda.sys.Api.free(w)
+    if h == 0xFFFFFFFFFFFFFFFF { return false }
+    // StorageDeviceSeekPenaltyProperty
+    let c = winda.sys.Api.calloc(1, 64)
+    winda.sys.w32(c, 7)
+    let ok = winda.sys.Api.device(h, 0x2D1400, c, 12, c + 16, 12, c + 40, 0) != 0
+    let yes = ok && r8(c + 24) != 0
+    winda.sys.Api.free(c)
+    let _ = winda.sys.Api.handle_close(h)
+    yes
+}
+
+/// Asks for other names. The hits start again.
+pub fn ask(j: u64, words: str) needs { std.Unsafe, winda.sys.Api } {
+    let t = winda.sys.wide(words)
+    let len = std.num.min(winda.sys.Api.wide_len(t).to_u64(), 900)
+    winda.sys.Api.lock(j + LOCK)
+    let q = j + QUERY
+    let letters = get(j + LETTERS)
+    // Each word: letters, whether it has * or ?, then the letters. A word of no letters ends the query.
+    let out = q
+    let at: u64 = 0
+    while at < len {
+        let n: u64 = 0
+        let wild: u64 = 0
+        let quoted = false
+        while at < len {
+            let c = r16(t + at * 2)
+            at += 1
+            if c == 34 { quoted = !quoted; continue }
+            if c == 32 && !quoted { break }
+            if c == 42 || c == 63 { wild = 1 }
+            winda.sys.w16(out + 4 + n * 2, r16(letters + c * 2).to_u16())
+            n += 1
+        }
+        if n == 0 { continue }
+        winda.sys.w16(out, n.to_u16())
+        winda.sys.w16(out + 2, wild.to_u16())
+        out += 4 + n * 2
+        if out + 8 > q + QUERY_SIZE { break }
+    }
+    winda.sys.w16(out, 0)
+    put(j + ROUND, get(j + ROUND) + 1)
+    winda.sys.Api.wake_all(j + WAKE)
+    winda.sys.Api.unlock(j + LOCK)
+    winda.sys.Api.free(t)
+}
+
+/// Stops the threads. The last one frees the memory.
+pub fn end(j: u64) needs { std.Unsafe, winda.sys.Api } {
+    if j == 0 { return }
+    winda.sys.Api.lock(j + LOCK)
+    put(j + STOP, 1)
+    winda.sys.Api.wake_all(j + WAKE)
+    let left = get(j + LEFT)
+    winda.sys.Api.unlock(j + LOCK)
+    if left == 0 { clean(j) }
+}
+
+priv fn clean(j: u64) needs { std.Unsafe, winda.sys.Api } {
+    for i in 0..get(j + THREADS) {
+        let w = j + THREAD_AT + i * THREAD
+        for k in [24u64, 48u64, 72u64] { let _ = winda.sys.Api.pages_free(get(w + k), 0, 0x8000) }
+    }
+    for i in 0..get(j + LANES) { let _ = winda.sys.Api.pages_free(get(j + LANE_AT + i * LANE), 0, 0x8000) }
+    winda.sys.Api.free(get(j + LETTERS))
+    winda.sys.Api.free(j)
+}
+
+/// Up to `most` new hits: the path and whether it is hidden.
+pub fn take(j: u64, most: u64) -> Vec<(str, bool)> needs { std.Unsafe, winda.sys.Api } {
+    let ids: Vec<u64> = []
+    winda.sys.Api.lock(j + LOCK)
+    for i in 0..get(j + THREADS) {
+        let w = j + THREAD_AT + i * THREAD
+        if get(w + 96) != get(j + ROUND) { continue }
+        let seen = get(w + 112)
+        while seen < get(w + 80) && ids.len() < most { ids.push(winda.sys.r32(get(w + 72) + seen * 4).to_u64()); seen += 1 }
+        put(w + 112, seen)
+    }
+    winda.sys.Api.unlock(j + LOCK)
+    let out: Vec<(str, bool)> = []
+    if ids.len() == 0 { return out }
+    let b = winda.sys.Api.calloc(40000, 2)
+    for id in ids {
+        let n = path_of(j, id, b)
+        out.push((winda.sys.text_n(b, n.to_i32()), r16(node(j, id) + 10) & HIDDEN != 0))
+    }
+    winda.sys.Api.free(b)
+    out
+}
+
+/// Whether every folder is listed and every name looked at, and how many hits there are.
+pub fn progress(j: u64) -> (bool, u64) needs { std.Unsafe, winda.sys.Api } {
+    winda.sys.Api.lock(j + LOCK)
+    let done = listed(j)
+    let hits: u64 = 0
+    for i in 0..get(j + THREADS) {
+        let w = j + THREAD_AT + i * THREAD
+        if get(w + 96) != get(j + ROUND) || get(w + 104) < get(w + 32) { done = false } else { hits += get(w + 80) }
+    }
+    winda.sys.Api.unlock(j + LOCK)
+    (done, hits)
+}
+
+/// Whether there are hits that were not taken yet.
+pub fn untaken(j: u64) -> bool needs { std.Unsafe, winda.sys.Api } {
+    winda.sys.Api.lock(j + LOCK)
+    let more = false
+    for i in 0..get(j + THREADS) { let w = j + THREAD_AT + i * THREAD; more = more || get(w + 112) < get(w + 80) }
+    winda.sys.Api.unlock(j + LOCK)
+    more
+}
+
+/// How many files and folders are known.
+pub fn known(j: u64) -> u64 needs { std.Unsafe } {
+    let n: u64 = 0
+    for i in 0..get(j + THREADS) { n += get(j + THREAD_AT + i * THREAD + 32) }
+    n
+}
+
+/// Whether no lane has folders left. The caller holds the lock.
+priv fn listed(j: u64) -> bool needs { std.Unsafe } {
+    for i in 0..get(j + LANES) {
+        let l = j + LANE_AT + i * LANE
+        if get(l + 8) < get(l + 16) || get(l + 24) > 0 { return false }
+    }
+    true
+}
+
+priv fn node(j: u64, id: u64) -> u64 needs { std.Unsafe } { get(j + THREAD_AT + (id >> 24) * THREAD + 24) + (id & 0xFFFFFF) * NODE }
+
+/// Keeps a name of `len` letters and gives its number.
+priv fn add(w: u64, parent: u64, name: u64, len: u64, flags: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let n = get(w + 32)
+    let at = get(w + 56)
+    if n + 1 >= MOST_NODES || at + len * 2 >= NAMES_ROOM { return NO_PARENT }
+    let wide = false
+    for i in 0..len { if r16(name + i * 2) > 255 { wide = true; break } }
+    let size = if wide { len * 2 } else { len }
+    if !commit(get(w + 24), (n + 1) * NODE, w + 40) || !commit(get(w + 48), at + size, w + 64) { return NO_PARENT }
+    let to = get(w + 48) + at
+    if wide { let _ = winda.sys.Api.copy(to, name, size) } else { for i in 0..len { winda.sys.w8(to + i, r16(name + i * 2).to_u8()) } }
+    let x = get(w + 24) + n * NODE
+    winda.sys.w32(x, parent.to_u32())
+    winda.sys.w32(x + 4, at.to_u32())
+    winda.sys.w16(x + 8, len.to_u16())
+    winda.sys.w16(x + 10, (if wide { flags | WIDE } else { flags }).to_u16())
+    put(w + 56, at + size)
+    put(w + 32, n + 1)
+    (get(w + 8) << 24) | n
+}
+
+/// The caller holds the lock, or no thread runs yet.
+priv fn enqueue(j: u64, lane: u64, id: u64) needs { std.Unsafe, winda.sys.Api } {
+    let l = j + LANE_AT + lane * LANE
+    let n = get(l + 16)
+    if n + 1 >= MOST_NODES || !commit(get(l), (n + 1) * 4, l + 32) { return }
+    winda.sys.w32(get(l) + n * 4, id.to_u32())
+    put(l + 16, n + 1)
+}
+
+/// Writes the full path into `out`, which has room for 40000 letters, and gives its length.
+priv fn path_of(j: u64, id: u64, out: u64) -> u64 needs { std.Unsafe } {
+    let end: u64 = 39999
+    let at = end
+    let i = id
+    loop {
+        let x = node(j, i)
+        let len = r16(x + 8)
+        let flags = r16(x + 10)
+        if len + 2 > at { return 0 }
+        let name = get(j + THREAD_AT + (i >> 24) * THREAD + 48) + winda.sys.r32(x + 4).to_u64()
+        at -= len
+        for k in 0..len { winda.sys.w16(out + (at + k) * 2, (if flags & WIDE != 0 { r16(name + k * 2) } else { r8(name + k) }).to_u16()) }
+        if flags & ROOT != 0 { break }
+        at -= 1
+        winda.sys.w16(out + at * 2, 92)
+        i = winda.sys.r32(x).to_u64()
+    }
+    let n = end - at
+    for k in 0..n { winda.sys.w16(out + k * 2, r16(out + (at + k) * 2).to_u16()) }
+    winda.sys.w16(out + n * 2, 0)
+    n
+}
+
+/// What a thread does until the search ends.
+pub fn work(w: u64) needs { std.Unsafe, winda.sys.Api } {
+    let j = get(w)
+    let l = j + LANE_AT + get(w + 16) * LANE
+    let q = winda.sys.Api.calloc(1, QUERY_SIZE + 16)
+    let buf = winda.sys.Api.calloc(1, 0x20000)
+    let path = winda.sys.Api.calloc(40016, 2)
+    let subs = winda.sys.Api.calloc(1, 0x8000)
+    // No boxes about drives without a disk
+    let _ = winda.sys.Api.thread_errors(1, 0)
+    loop {
+        // Look through the names that are new for this query
+        let n = get(w + 32)
+        let from = get(w + 104)
+        if from < n && get(w + 96) > 0 && get(w + 96) == get(j + ROUND) {
+            let to = std.num.min(n, from + 20000)
+            let hits = look(w, q, from, to, get(w + 80))
+            winda.sys.Api.lock(j + LOCK)
+            put(w + 104, to)
+            put(w + 80, hits)
+            winda.sys.Api.unlock(j + LOCK)
+            if to < n { continue }
+        }
+        winda.sys.Api.lock(j + LOCK)
+        let dir = NO_PARENT
+        loop {
+            if get(j + STOP) != 0 { break }
+            if get(w + 96) != get(j + ROUND) {
+                let _ = winda.sys.Api.copy(q, j + QUERY, QUERY_SIZE)
+                put(w + 96, get(j + ROUND))
+                put(w + 80, 0)
+                put(w + 104, 0)
+                put(w + 112, 0)
+                if get(w + 32) > 0 { break }
+            }
+            let first = get(l + 8)
+            if first < get(l + 16) {
+                dir = winda.sys.r32(get(l) + first * 4).to_u64()
+                put(l + 8, first + 1)
+                put(l + 24, get(l + 24) + 1)
+                break
+            }
+            let _ = winda.sys.Api.wait_wake(j + WAKE, j + LOCK, 0xFFFFFFFF, 0)
+        }
+        let stop = get(j + STOP) != 0
+        winda.sys.Api.unlock(j + LOCK)
+        if stop { break }
+        if dir != NO_PARENT { list(w, l, dir, buf, path, subs) }
+    }
+    for p in [q, buf, path, subs] { winda.sys.Api.free(p) }
+    winda.sys.Api.lock(j + LOCK)
+    let left = get(j + LEFT) - 1
+    put(j + LEFT, left)
+    winda.sys.Api.unlock(j + LOCK)
+    if left == 0 { clean(j) }
+}
+
+/// Hands folders to the lane's threads. With `done`, the folder they were in is finished.
+priv fn give(w: u64, l: u64, subs: u64, n: u64, done: bool) needs { std.Unsafe, winda.sys.Api } {
+    let j = get(w)
+    winda.sys.Api.lock(j + LOCK)
+    for i in 0..n { enqueue(j, get(w + 16), winda.sys.r32(subs + i * 4).to_u64()) }
+    if done { put(l + 24, get(l + 24) - 1) }
+    if n > 1 { winda.sys.Api.wake_all(j + WAKE) }
+    winda.sys.Api.unlock(j + LOCK)
+}
+
+/// Keeps the names in a folder.
+priv fn list(w: u64, l: u64, dir: u64, buf: u64, path: u64, subs: u64) needs { std.Unsafe, winda.sys.Api } {
+    let j = get(w)
+    // The long form of a path takes any length. Four letters are free for it, and network paths stay as they are.
+    let n = path_of(j, dir, path + 8)
+    let net = r16(path + 8) == 92
+    if !net { winda.sys.w16(path, 92); winda.sys.w16(path + 2, 92); winda.sys.w16(path + 4, 63); winda.sys.w16(path + 6, 92) }
+    winda.sys.w16(path + 8 + n * 2, 92)
+    winda.sys.w16(path + 10 + n * 2, 0)
+    // FILE_LIST_DIRECTORY, shared, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS
+    let h = if n == 0 { 0xFFFFFFFFFFFFFFFF } else { winda.sys.Api.handle_open(if net { path + 8 } else { path }, 1, 7, 0, 3, 0x2000000, 0) }
+    let found: u64 = 0
+    if h != 0xFFFFFFFFFFFFFFFF {
+        while get(j + STOP) == 0 && winda.sys.Api.handle_info(h, 14, buf, 0x20000) != 0 {
+            let e = buf
+            loop {
+                let attrs = winda.sys.r32(e + 56).to_u64()
+                let len = winda.sys.r32(e + 60).to_u64() / 2
+                let name = e + 68
+                let dots = r16(name) == 46 && (len == 1 || (len == 2 && r16(name + 2) == 46))
+                // Explorer hides protected system files, such as the paging file and the folder of the Recycle Bin.
+                if !dots && attrs & 6 != 6 {
+                    let folder = attrs & 16 != 0
+                    let id = add(w, dir, name, len, (if folder { FOLDER } else { 0 }) | (if attrs & 2 != 0 { HIDDEN } else { 0 }))
+                    // Links to other folders are not followed. The place of the size of extra attributes has the kind of link.
+                    let link = attrs & 0x400 != 0 && winda.sys.r32(e + 64) & 0x20000000 != 0
+                    if folder && !link && id != NO_PARENT {
+                        winda.sys.w32(subs + found * 4, id.to_u32())
+                        found += 1
+                        if found == 8000 { give(w, l, subs, found, false); found = 0 }
+                    }
+                }
+                let next = winda.sys.r32(e).to_u64()
+                if next == 0 { break }
+                e += next
+            }
+        }
+        let _ = winda.sys.Api.handle_close(h)
+    }
+    give(w, l, subs, found, true)
+}
+
+/// Writes the numbers of the nodes that fit the query to the hits and gives the new count.
+priv fn look(w: u64, q: u64, from: u64, to: u64, count: u64) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let letters = get(get(w) + LETTERS)
+    let me = get(w + 8) << 24
+    let nodes = get(w + 24)
+    let names = get(w + 48)
+    let hits = count
+    for i in from..to {
+        let x = nodes + i * NODE
+        let flags = r16(x + 10)
+        if flags & ROOT != 0 || !fits(names + winda.sys.r32(x + 4).to_u64(), r16(x + 8), flags & WIDE != 0, q, letters) { continue }
+        if !commit(get(w + 72), (hits + 1) * 4, w + 88) { break }
+        winda.sys.w32(get(w + 72) + hits * 4, (me | i).to_u32())
+        hits += 1
+    }
+    hits
+}
+
+priv fn letter(name: u64, i: u64, wide: bool, letters: u64) -> u64 needs { std.Unsafe } { r16(letters + (if wide { r16(name + i * 2) } else { r8(name + i) }) * 2) }
+
+/// Whether a name has every word of the query.
+priv fn fits(name: u64, len: u64, wide: bool, q: u64, letters: u64) -> bool needs { std.Unsafe } {
+    let t = q
+    loop {
+        let n = r16(t)
+        if n == 0 { return t != q }
+        if r16(t + 2) != 0 {
+            if !pattern(name, len, wide, t + 4, n, letters) { return false }
+        } else {
+            if n > len { return false }
+            let first = r16(t + 4)
+            let hit = false
+            for i in 0..=len - n {
+                if letter(name, i, wide, letters) != first { continue }
+                let k: u64 = 1
+                while k < n && letter(name, i + k, wide, letters) == r16(t + 4 + k * 2) { k += 1 }
+                if k == n { hit = true; break }
+            }
+            if !hit { return false }
+        }
+        t += 4 + n * 2
+    }
+}
+
+/// Whether a whole name fits a pattern with * and ?.
+priv fn pattern(name: u64, len: u64, wide: bool, p: u64, n: u64, letters: u64) -> bool needs { std.Unsafe } {
+    let i: u64 = 0
+    let k: u64 = 0
+    // Where the last star was, and how far the name had got there
+    let star = n
+    let back: u64 = 0
+    while i < len {
+        let c = if k < n { r16(p + k * 2) } else { 0 }
+        if c == 42 { star = k; k += 1; back = i; continue }
+        if c != 0 && (c == 63 || c == letter(name, i, wide, letters)) { i += 1; k += 1; continue }
+        if star == n { return false }
+        back += 1
+        i = back
+        k = star + 1
+    }
+    while k < n && r16(p + k * 2) == 42 { k += 1 }
+    k == n
+}
+
+/// The drives that a search of the whole computer goes through.
+pub fn drives() -> Vec<str> needs { std.Unsafe, winda.sys.Api } {
+    let out: Vec<str> = []
+    let have = winda.sys.Api.drives()
+    for i in 0..26 {
+        if (have >> i.to_u32()) & 1 == 0 { continue }
+        let letter = std.text.from_utf8([(65 + i).to_u8()]) ?? ""
+        let w = winda.sys.wide("$letter:\\")
+        let kind = winda.sys.Api.drive_kind(w)
+        winda.sys.Api.free(w)
+        // Removable, fixed and network drives
+        if kind == 2 || kind == 3 || kind == 4 { out.push("$letter:") }
+    }
+    out
+}

@@ -12,6 +12,7 @@ Package {
             "CoTaskMemFree", "CoCreateInstance", "PropVariantClear", "PSFormatForDisplayAlloc", "SHCreateItemFromParsingName", "SHCreateItemFromRelativeName", "SHGetIDListFromObject", "SHGetViewStatePropertyBag",
             "SHCreateShellItemArrayFromIDLists", "SHGetFileInfoW", "FindFirstChangeNotificationW", "FindNextChangeNotification", "FindCloseChangeNotification", "GetModuleFileNameW", "WaitForSingleObject",
             "LoadLibraryExW", "GetProcAddress", "GetLastError", "RegOpenKeyExW", "RegEnumKeyExW", "RegGetValueW", "RegCloseKey", "_wopen", "_read", "_close", "GetSystemTimeAsFileTime", "FileTimeToLocalFileTime", "MultiByteToWideChar", "WideCharToMultiByte",
+            "VirtualAlloc", "VirtualFree", "CharLowerBuffW", "AcquireSRWLockExclusive", "ReleaseSRWLockExclusive", "SleepConditionVariableSRW", "WakeAllConditionVariable", "GetActiveProcessorCount", "SetThreadPriority", "SetThreadErrorMode", "CreateFileW", "GetFileInformationByHandleEx", "DeviceIoControl", "GetLogicalDrives", "GetDriveTypeW",
             "RoInitialize", "RoGetActivationFactory", "RoActivateInstance",
             "WindowsCreateString", "WindowsDeleteString", "WindowsGetStringRawBuffer",
         ]
