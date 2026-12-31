@@ -268,6 +268,11 @@ pub struct State {
     new_ids: Vec<u64> = []
     nav_hover: bool = false
     icons: Map<u64, u64> = Map.new()
+    /// The icon number of each type of file, pictures of those, the rows that still wait for their own icon, and how many may look it up at once.
+    kinds: Map<str, u32> = Map.new()
+    kind_art: Map<u32, u64> = Map.new()
+    icon_todo: Vec<u64> = []
+    icon_now: u64 = 0
     thumbs: Vec<u64> = []
     watch: u64 = 0
     dirty: u64 = 0
@@ -1175,6 +1180,9 @@ priv fn sort_by(mut s: State, col: u32) needs { std.Unsafe, Os } {
 priv fn fill_list(mut s: State, from_top: bool) needs { std.Unsafe, Os } {
     if mode(s) == HOME_PAGE { winda.ui.show(el(s, "Empty"), false); fill_home(mut s); return }
     winda.ui.set(view_el(s), winda.api.SELECTOR, winda.api.SELECTOR_PUT_SELECTED_INDEX, 0xFFFFFFFF)
+    // The first rows of a folder have their icons from the start.
+    s.icon_todo = []
+    s.icon_now = 60
     if mode(s) <= MEDIUM && s.rough != uneven(s) { layout(mut s) }
     group_rows(mut s)
     if mode(s) == LIST { s.name_w = widths_of([shown_name(s, n) for n in 0..s.items.len()], 12); let _ = list_groups(mut s) }
@@ -1364,6 +1372,7 @@ priv fn row(mut s: State, args: u64) needs { std.Unsafe, Os } {
 priv fn fill_head(mut s: State, container: u64, g: u64) needs { std.Unsafe, Os } {
     let r = winda.ui.get(container, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
     let first = item_at(s, 0) == HEAD + g
+    winda.ui.set_f(r, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_MAX_WIDTH, 99999.0)
     for i in 0..5 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
     for i in 6..more_cells(r, 0) { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }
     let h = winda.ui.child(r, 5)
@@ -1634,6 +1643,95 @@ priv fn group_by(mut s: State, col: u32) needs { std.Unsafe, Os } {
     fill_list(mut s, true)
 }
 
+/// A number for the places of the cells in the Details view. It is a width that no row reaches.
+priv fn cells_mark(s: State) -> f64 {
+    let h: u64 = if s.boxes { 7 } else { 3 }
+    if s.compact { h += 11 }
+    for q in s.cols { h = (h * 31 + q.id.to_u64() * 2 + (if to_right(s, q.id) { 1 } else { 0 })) % 999983; h = (h * 31 + (q.w * 4.0).to_u64()) % 999983 }
+    (h + 100000).to_f64()
+}
+
+/// Puts the cells of a row where the columns are.
+priv fn place_cells(s: State, container: u64, r: u64, img: u64) needs { std.Unsafe, Os } {
+    for i in 0..5 { let c = winda.ui.child(r, i); winda.ui.show(c, true); winda.sys.release(c) }
+    let h = winda.ui.child(r, 5)
+    winda.ui.show(h, false)
+    winda.sys.release(h)
+    // The group header stands between the fourth cell and the others.
+    for i in 6..more_cells(r, s.cols.len() + 2) { let c = winda.ui.child(r, i); winda.ui.show(c, i - 2 < s.cols.len()); winda.sys.release(c) }
+    let tall = if s.compact { 21.0 } else { 28.0 }
+    height(container, tall)
+    height(r, tall)
+    // The row ends where the columns end, so the highlight does too.
+    winda.ui.set(container, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HORIZONTAL_ALIGNMENT, 0)
+    let room = if s.boxes { 15.0 } else { 0.0 }
+    margins(img, 4.0 + room, 0.0, 0.0)
+    // The first column starts 14 pixels into the header, and the icon takes 24 there, whatever the column shows.
+    let x: f64 = -14.0
+    let cell: u64 = 2
+    for i in 0..s.cols.len() {
+        let is_name = s.cols[i].id == winda.shell.COL_NAME
+        let c = winda.ui.child(r, if is_name { 1 } else if cell < 5 { cell } else { cell + 1 })
+        if !is_name { cell += 1 }
+        margins(c, if i == 0 { 24.0 + room } else { x }, 0.0, 0.0)
+        winda.ui.width(c, if i == 0 { std.num.max(s.cols[0].w - 38.0 - room, 0.0) } else { s.cols[i].w })
+        x += s.cols[i].w
+        if is_name { pad(c, if i == 0 { 0.0 } else { 6.0 }, if i == 0 { 0.0 } else { 6.0 }); winda.sys.release(c); continue }
+        let id = s.cols[i].id
+        // File Explorer draws digits half a pixel narrower than WinUI.
+        let digits = id == winda.shell.COL_DATE || id == winda.shell.COL_SIZE || id == winda.shell.COL_DELETED || id == winda.shell.COL_PACKED
+        winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_CHARACTER_SPACING, if digits { 0xFFFFFFE6 } else { 0 })
+        let right = to_right(s, id)
+        winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_TEXT_ALIGNMENT, if right { 2 } else { 1 })
+        pad(c, if right || i == 0 { 0.0 } else { 6.0 }, if right { 8.0 } else { 6.0 })
+        winda.sys.release(c)
+    }
+    winda.ui.width(r, total(s) - 18.0)
+}
+
+/// The icon of an item in the Details view. While many rows come at once, a row gets the icon of its type first, as in File Explorer,
+/// and the ticks look up its own.
+priv fn quick_icon(mut s: State, n: u64) -> u64 needs { std.Unsafe, Os } {
+    let px = (16.0 * s.scale).to_u64()
+    let known = s.items[n].icon
+    if known != winda.shell.NO_ICON { if s.icons.lookup((px << 32) | known.to_u64()) is .Some(v) { return v } }
+    if s.icon_now > 0 { s.icon_now -= 1; return own_icon(mut s, n) }
+    let kind = if s.items[n].folder { "/" } else { winda.shell.ending(s.items[n].name) }
+    if !s.kinds.contains(kind) { s.kinds.insert(kind.clone(), winda.shell.kind_index(kind)) }
+    let k = s.kinds.lookup(kind) ?? 0
+    s.icon_todo.push(n)
+    if s.icons.lookup((px << 32) | k.to_u64()) is .Some(v) { return v }
+    if s.kind_art.lookup(k) is .Some(v) { return v }
+    let v = match winda.shell.kind_picture(kind) { .Some(p) => winda.ui.image_source(p), .None => 0 }
+    s.kind_art.insert(k, v)
+    v
+}
+
+priv fn own_icon(mut s: State, n: u64) -> u64 needs { std.Unsafe, Os } {
+    let item = s.items[n].item
+    let number = winda.shell.icon_index(item)
+    s.items[n].icon = number
+    icon(mut s, item, 16.0, number)
+}
+
+/// Gives a few rows their own icon, the newest first. Each takes about half a millisecond.
+priv fn icon_step(mut s: State) needs { std.Unsafe, Os } {
+    let left: u64 = 12
+    while left > 0 {
+        let .Some(n) = (try s.icon_todo.pop()).ok() else { return }
+        if n >= s.items.len() || mode(s) != DETAILS { continue }
+        let r = item_root(s, n)
+        // The row was scrolled away.
+        if r == 0 { continue }
+        let img = winda.ui.child(r, 0)
+        let v = own_icon(mut s, n)
+        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, v)
+        winda.sys.release(img)
+        winda.sys.release(r)
+        left -= 1
+    }
+}
+
 priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } {
     let r = winda.ui.get(container, winda.api.CONTENT_CONTROL, winda.api.CONTENT_CONTROL_GET_CONTENT_TEMPLATE_ROOT)
     if r == 0 { again(mut s); return }
@@ -1688,42 +1786,19 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
         winda.sys.release(bar)
         winda.sys.release(a)
     } else if mode(s) == DETAILS {
-        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, icon(mut s, item, 16.0))
-        for i in 0..5 { let c = winda.ui.child(r, i); winda.ui.show(c, true); winda.sys.release(c) }
-        let h = winda.ui.child(r, 5)
-        winda.ui.show(h, false)
-        winda.sys.release(h)
-        // The group header stands between the fourth cell and the others.
-        for i in 6..more_cells(r, s.cols.len() + 2) { let c = winda.ui.child(r, i); winda.ui.show(c, i - 2 < s.cols.len()); winda.sys.release(c) }
-        let tall = if s.compact { 21.0 } else { 28.0 }
-        height(container, tall)
-        height(r, tall)
-        // The row ends where the columns end, so the highlight does too.
-        winda.ui.set(container, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HORIZONTAL_ALIGNMENT, 0)
-        let room = if s.boxes { 15.0 } else { 0.0 }
-        margins(img, 4.0 + room, 0.0, 0.0)
-        // The first column starts 14 pixels into the header, and the icon takes 24 there, whatever the column shows.
-        let x: f64 = -14.0
+        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, quick_icon(mut s, n))
+        // Setting the places of the cells again is slow, so a row keeps a number made of all they depend on.
+        let mark = cells_mark(s)
+        let fresh = winda.ui.get_f(r, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_GET_MAX_WIDTH) != mark
+        if fresh { place_cells(s, container, r, img); winda.ui.set_f(r, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_MAX_WIDTH, mark) }
         let cell: u64 = 2
-        for i in 0..s.cols.len() {
-            let is_name = s.cols[i].id == winda.shell.COL_NAME
-            let c = winda.ui.child(r, if is_name { 1 } else if cell < 5 { cell } else { cell + 1 })
-            if !is_name { cell += 1 }
-            margins(c, if i == 0 { 24.0 + room } else { x }, 0.0, 0.0)
-            winda.ui.width(c, if i == 0 { std.num.max(s.cols[0].w - 38.0 - room, 0.0) } else { s.cols[i].w })
-            x += s.cols[i].w
-            if is_name { pad(c, if i == 0 { 0.0 } else { 6.0 }, if i == 0 { 0.0 } else { 6.0 }); winda.sys.release(c); continue }
-            let id = s.cols[i].id
-            winda.ui.text(c, cell_text(s, n, id))
-            // File Explorer draws digits half a pixel narrower than WinUI.
-            let digits = id == winda.shell.COL_DATE || id == winda.shell.COL_SIZE || id == winda.shell.COL_DELETED || id == winda.shell.COL_PACKED
-            winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_CHARACTER_SPACING, if digits { 0xFFFFFFE6 } else { 0 })
-            let right = to_right(s, id)
-            winda.ui.set(c, winda.api.TEXT_BLOCK, winda.api.TEXT_BLOCK_PUT_TEXT_ALIGNMENT, if right { 2 } else { 1 })
-            pad(c, if right || i == 0 { 0.0 } else { 6.0 }, if right { 8.0 } else { 6.0 })
+        for q in s.cols {
+            if q.id == winda.shell.COL_NAME { continue }
+            let c = winda.ui.child(r, if cell < 5 { cell } else { cell + 1 })
+            cell += 1
+            winda.ui.text(c, cell_text(s, n, q.id))
             winda.sys.release(c)
         }
-        winda.ui.width(r, total(s) - 18.0)
     } else {
         let px = tile_px(mode(s))
         let m = mode(s)
@@ -2027,9 +2102,9 @@ priv fn pad(obj: u64, left: f64, right: f64) needs { std.Unsafe, Os } {
 }
 
 /// The item's icon as an image source. Items with the same icon share one.
-priv fn icon(mut s: State, item: u64, size: f64) -> u64 needs { std.Unsafe, Os } {
+priv fn icon(mut s: State, item: u64, size: f64, number: u32 = 0xFFFFFFFF) -> u64 needs { std.Unsafe, Os } {
     let px = (size * s.scale).to_u64()
-    let k = (px << 32) | winda.shell.icon_index(item).to_u64()
+    let k = (px << 32) | (if number != winda.shell.NO_ICON { number } else { winda.shell.icon_index(item) }).to_u64()
     if s.icons.lookup(k) is .Some(v) { return v }
     let v = match winda.shell.picture(item, px.to_u32(), true) { .Some(p) => winda.ui.image_source(p), .None => 0 }
     s.icons.insert(k, v)
@@ -4490,7 +4565,7 @@ priv fn pace(s: State, each: u64) needs { std.Unsafe, Os } {
 /// After 3 seconds without events, pointer moves or work the timer ticks every 160 ms instead of 40, which saves processor time.
 priv fn rest(mut s: State) needs { std.Unsafe, Os } {
     let at = pointer_at()
-    let busy = at != s.still_at || down(1) || down(2) || s.dirty > 0 || s.redraw || s.focus || s.next != "" || s.thumbs.len() > 0 || s.search_todo.len() > 0 || s.await_tiles > 0 || s.view_in > 0 || s.rename_at.is_some() || s.tip_in > 0 || s.nav_seek
+    let busy = at != s.still_at || down(1) || down(2) || s.dirty > 0 || s.redraw || s.focus || s.next != "" || s.thumbs.len() > 0 || s.icon_todo.len() > 0 || s.search_todo.len() > 0 || s.await_tiles > 0 || s.view_in > 0 || s.rename_at.is_some() || s.tip_in > 0 || s.nav_seek
     s.still_at = at
     if busy { wake(mut s); return }
     if s.slow || s.timer == 0 { return }
@@ -4561,6 +4636,7 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
         if at != s.view_at { s.view_at = at; winda.shell.view_move(s.viewer, at) }
     }
     if (try s.thumbs.pop()).ok() is .Some(i) { thumbnail(mut s, i) }
+    icon_step(mut s)
 }
 
 priv fn thumbnail(mut s: State, i: u64) needs { std.Unsafe, Os } {

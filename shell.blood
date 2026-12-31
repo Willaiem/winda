@@ -47,6 +47,8 @@ pub struct Entry {
     pub size: u64 = 0
     pub date: u64 = 0
     pub type_name: str = ""
+    /// Its number in the system image list, once it was looked up.
+    pub icon: u32 = 0xFFFFFFFF
     /// The text of the sorted column, when it is none of the above.
     pub extra: str = ""
 }
@@ -775,6 +777,36 @@ pub fn icon_index(item: u64) -> u32 needs { std.Unsafe, winda.sys.Api, winda.sys
     n
 }
 
+pub const NO_ICON: u32 = 0xFFFFFFFF
+
+/// The ending of a file name in small letters, with its dot.
+pub fn ending(name: str) -> str {
+    let i = name.len()
+    while i > 0 { i -= 1; if name.byte(i) == '.' { return std.text.lower(name[i..]) } }
+    "."
+}
+
+test "the ending of a name" {
+    assert ending("a.b.DLL") == ".dll"
+    assert ending("none") == "."
+}
+
+/// Asks for the icon of a type of file, without a file. "/" stands for folders. The caller frees the answer.
+priv fn kind_info(kind: str, flags: u32) -> u64 needs { std.Unsafe, winda.sys.Api } {
+    let c = winda.sys.Api.calloc(1, 700)
+    let w = winda.sys.wide(if kind == "/" { "folder" } else { kind })
+    let _ = winda.sys.Api.file_info(w, if kind == "/" { 0x10 } else { 0x80 }, c, 696, 0x10 | flags)
+    winda.sys.Api.free(w)
+    c
+}
+
+pub fn kind_index(kind: str) -> u32 needs { std.Unsafe, winda.sys.Api } {
+    let c = kind_info(kind, 0x4001)
+    let n = winda.sys.r32(c + 8)
+    winda.sys.Api.free(c)
+    n
+}
+
 /// A premultiplied BGRA picture. The caller frees `bits`.
 @derive(Copy)
 pub struct Picture { pub bits: u64, pub w: u32, pub h: u32 }
@@ -788,6 +820,19 @@ pub fn stock_picture(id: u64, px: u32) -> Option<Picture> needs { std.Unsafe, wi
     if dll == 0 { return .None }
     let icon = winda.sys.Api.image_load(dll, id, 1, px.to_i32(), px.to_i32(), 0)
     if icon == 0 { return .None }
+    icon_pixels(icon)
+}
+
+/// The picture of the icon of a type of file, for a moment until a file's own icon is known.
+pub fn kind_picture(kind: str) -> Option<Picture> needs { std.Unsafe, winda.sys.Api } {
+    let c = kind_info(kind, 0x101)
+    let icon = winda.sys.r64(c)
+    winda.sys.Api.free(c)
+    if icon == 0 { .None } else { icon_pixels(icon) }
+}
+
+/// The colours of an icon, which is freed.
+priv fn icon_pixels(icon: u64) -> Option<Picture> needs { std.Unsafe, winda.sys.Api } {
     // ICONINFO has the mask at 16 and the colours at 24.
     let info = winda.sys.Api.calloc(1, 32)
     let ok = winda.sys.Api.icon_info(icon, info) != 0
