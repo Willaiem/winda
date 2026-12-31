@@ -491,7 +491,8 @@ pub fn main() -> u8 {
         if n > 0xFFFFFFFF { at = n; let _ = (try args.pop()).ok() }
     }
     // File Explorer takes a path with spaces without quotes too.
-    let start = std.text.join(args, " ")
+    // Windows passes a drive as "C:\", where the backslash makes the last quote a part of the path. No path has a quote.
+    let start = std.text.join(args, " ").replace("\"", "\\")
     provide { std.Unsafe } { provide { Callbacks, winda.sys.Api, winda.sys.Com } {
         let _ = winda.sys.Api.on_crash(0, Callbacks.crash().raw())
         let _ = winda.sys.Api.ro_initialize(0)
