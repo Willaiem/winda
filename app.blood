@@ -423,6 +423,10 @@ pub struct State {
     /// Whether the age of the saved list was looked at.
     aged: bool = false
     asked: str = ""
+    /// What the folder showed before the search, whether that can come back, and whether the folder changed since.
+    before_hunt: Vec<winda.shell.Entry> = []
+    kept: bool = false
+    changed: bool = false
     /// The text of the search box at the last tick, and whether the box keeps it when the search closes.
     typed: str = ""
     keep_text: bool = false
@@ -690,8 +694,8 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
             s.nav_save = 10
         }
         22 => { s.type_in = 0; s.typed = box_text(s); search(mut s) }
-        // The ticks look at the text, since this event is lost while another one runs. It only wakes them.
-        43 => {}
+        // The ticks look at the text as well, since this event is lost while another one runs.
+        43 => typing(mut s)
         23 => rename_key(mut s, args)
         24 => rename_done(mut s, true)
         25 => { let p = s.subfolders[arg].clone(); go(mut s, p) }
@@ -1023,8 +1027,10 @@ priv fn open_place(place: str) -> u64 needs { std.Unsafe, Os } {
 }
 
 priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
-    let folder = open_place(place)
-    let found: Option<Vec<winda.shell.Entry>> = if folder == 0 { .None } else { (try winda.shell.list(folder)).ok() }
+    // The end of a search shows what was there before, without listing the folder again.
+    let back = s.kept && s.query != "" && place == s.tabs[s.cur].place
+    let folder = if back { s.folder } else { open_place(place) }
+    let found: Option<Vec<winda.shell.Entry>> = if back { .Some([]) } else if folder == 0 { .None } else { (try winda.shell.list(folder)).ok() }
     let .Some(items) = found else {
         winda.sys.release(folder)
         winda.ui.text(el(s, "StatusOf"), "")
@@ -1032,7 +1038,7 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
         winda.ui.text(el(s, "Status"), t(s, "Windows can't open this location: $place", "Nie można otworzyć tej lokalizacji: $place"))
         return false
     }
-    winda.sys.release(s.folder)
+    if !back { winda.sys.release(s.folder) }
     s.folder = folder
     s.late = []
     if s.query != "" { s.group = s.group_was }
@@ -1047,6 +1053,10 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     change_look(mut s, to)
     s.tabs[s.cur].place = to
     take_items(mut s, move items)
+    if back { s.items = std.mem.take(mut s.before_hunt) } else { forget(mut s) }
+    s.kept = false
+    if back && s.changed { s.dirty = 1 }
+    s.changed = false
     order(mut s)
     let name = winda.shell.display_name(folder)
     let tab = s.tabs[s.cur].el
@@ -1074,6 +1084,13 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     s.nav_seek = true
     watch(mut s)
     true
+}
+
+/// Lets go of what the folder showed before a search.
+priv fn forget(mut s: State) needs { std.Unsafe, Os } {
+    for e in s.before_hunt { winda.sys.release(e.item) }
+    s.before_hunt = []
+    s.kept = false
 }
 
 /// Saves the view of the open folder for the next time and for File Explorer.
@@ -3954,7 +3971,7 @@ priv fn select_name(mut s: State, name: str) needs { std.Unsafe, Os } {
 
 /// Reads the folder again, keeping the selection.
 priv fn reload(mut s: State) needs { std.Unsafe, Os } {
-    if s.query != "" { return }
+    if s.query != "" { s.changed = true; return }
     let .Some(items) = (try winda.shell.list(s.folder)).ok() else {
         // The folder is gone. File Explorer goes to its parent.
         if s.crumbs.len() > 1 { act(mut s, UP) }
@@ -5274,7 +5291,13 @@ priv fn box_text(s: State) -> str needs { std.Unsafe, Os } { winda.ui.get_s(el(s
 /// Searches once nobody typed for a fifth of a second.
 priv fn typing(mut s: State) needs { std.Unsafe, Os } {
     let now = box_text(s)
-    if now != s.typed { s.typed = now; s.type_in = 5; wake(mut s); return }
+    if now != s.typed {
+        s.typed = now
+        wake(mut s)
+        // An empty box needs no wait.
+        if s.typed.trim() == "" && s.query != "" { s.type_in = 0; search(mut s) } else { s.type_in = 5 }
+        return
+    }
     if s.type_in > 0 { s.type_in -= 1; if s.type_in == 0 { search(mut s) } }
 }
 
@@ -5325,6 +5348,13 @@ priv fn search(mut s: State) needs { std.Unsafe, Os } {
     }
     if s.job != 0 { s.hunting = true; winda.search.ask(s.job, q); if s.old_job != 0 { winda.search.ask(s.old_job, q) } }
     // The other rows of the new view cannot show what the folder had.
+    if first {
+        forget(mut s)
+        // Items hidden by a column filter are not in the list, so then the folder is listed again.
+        s.kept = s.sifted.len() == 0
+        s.changed = false
+        if s.kept { s.before_hunt = std.mem.take(mut s.items) }
+    }
     if first || s.job == 0 { take_items(mut s, []); layout(mut s); fill_list(mut s, true); history(s) } else { s.stale = true }
 }
 
