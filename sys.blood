@@ -148,6 +148,7 @@ pub shareable extern service Api {
     fn co_create(clsid: u64, outer: u64, ctx: u32, iid: u64, out: u64) -> i32 = "CoCreateInstance"
     fn variant_clear(p: u64) -> i32 = "PropVariantClear"
     fn format_property(key: u64, value: u64, flags: u32, out: u64) -> i32 = "PSFormatForDisplayAlloc"
+    fn item_from_id(id: u64, iid: u64, out: u64) -> i32 = "SHCreateItemFromIDList"
     fn item_from_name(name: u64, ctx: u64, iid: u64, out: u64) -> i32 = "SHCreateItemFromParsingName"
     fn item_in(parent: u64, name: u64, ctx: u64, iid: u64, out: u64) -> i32 = "SHCreateItemFromRelativeName"
     fn id_of(item: u64, out: u64) -> i32 = "SHGetIDListFromObject"

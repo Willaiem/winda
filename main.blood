@@ -22,6 +22,8 @@ pub shareable extern service Callbacks {
     @c_symbol("winda_drag_mouse") fn drag_mouse() -> std.ffi.CFn<u64>;
     @c_symbol("winda_drop") fn drop() -> std.ffi.CFn<u64>;
     @c_symbol("winda_walk") fn walk() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_art") fn art() -> std.ffi.CFn<u64>;
+    @c_symbol("winda_make") fn make() -> std.ffi.CFn<u64>;
 }
 
 // A COM object made here is one block: [refs, inner, extra, iid count, argument, state], then per interface
@@ -175,6 +177,18 @@ priv fn on_walk(w: u64) -> u32 {
     provide { std.Unsafe } { provide { winda.sys.Api } { winda.search.work(w); 0 } }
 }
 
+/// The thread that makes the items of a search.
+@c_fn("winda_make")
+priv fn on_make(m: u64) -> u32 {
+    provide { std.Unsafe } { provide { winda.sys.Api, winda.sys.Com } { winda.shell.make_work(m); 0 } }
+}
+
+/// The thread that loads pictures of files.
+@c_fn("winda_art")
+priv fn on_art(a: u64) -> u32 {
+    provide { std.Unsafe } { provide { winda.sys.Api, winda.sys.Com } { winda.shell.art_work(a); 0 } }
+}
+
 /// Writes where a crash happened to a file next to the program.
 @c_fn("winda_crash")
 priv fn on_crash(info: u64) -> i32 {
@@ -242,18 +256,7 @@ priv fn run_event(state: u64, ev: u64, arg: u64, sender: u64, args: u64) -> i32 
     let menu_at = s.menu_at
     let more = s.menu_more
     if s.classic == 1 { s.classic = 0; s.menu_at = 0; s.menu_more = false }
-    let fetch = s.fetch
-    s.fetch = false
-    let paths: Vec<str> = if fetch { s.paths.clone() } else { [] }
-    let hunt = s.hunt_id
     std.hot.box_put(state, move s)
-    if fetch {
-        let got = winda.app.fetch_items(paths)
-        if std.hot.try_box_take<winda.app.State>(state) is .Some(s) {
-            winda.app.fetched(mut s, hunt, got.0, got.1)
-            std.hot.box_put(state, move s)
-        }
-    }
     if items.len() > 0 {
         let pick = winda.shell.classic_menu(items[0], items.slice(1, items.len()), extra, winda.app.RENAME, hwnd, Callbacks.menu().raw(), menu_at, more) ?? 0
         for i in items { winda.sys.release(i) }
@@ -499,7 +502,7 @@ pub fn main() -> u8 {
         // The low ten bits are the language; 0x15 is Polish.
         let pl = winda.sys.Api.ui_language() & 0x3FF == 0x15
         let state = std.hot.box_new(winda.app.State.new(start, pl))
-        std.hot.with_box_mut<winda.app.State, ()>(state) { mut s => winda.app.set_me(mut s, state); s.at = at; s.walk = Callbacks.walk().raw() }
+        std.hot.with_box_mut<winda.app.State, ()>(state) { mut s => winda.app.set_me(mut s, state); s.at = at; s.walk = Callbacks.walk().raw(); s.artist = winda.shell.art_start(Callbacks.art().raw()); s.maker = winda.shell.make_start(Callbacks.make().raw()) }
         try {
             let statics = winda.sys.factory("Microsoft.UI.Xaml.Application", winda.api.APPLICATION_STATICS)?
             winda.sys.put(statics, winda.api.APPLICATION_STATICS_START, delegate(EV_APPLICATION, 0, state))?

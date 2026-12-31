@@ -423,6 +423,13 @@ pub struct State {
     /// Whether the age of the saved list was looked at.
     aged: bool = false
     asked: str = ""
+    /// The text of the search box at the last tick, and whether the box keeps it when the search closes.
+    typed: str = ""
+    keep_text: bool = false
+    /// The thread that loads pictures, and the item and name it was asked for.
+    pub artist: u64 = 0
+    art_for: u64 = 0
+    art_name: str = ""
     /// Ticks until the text in the search box is looked for, whether hits may still come, ticks since it began, and whether the list still shows what was there before.
     type_in: u64 = 0
     hunting: bool = false
@@ -435,10 +442,13 @@ pub struct State {
     waiting: Vec<winda.shell.Entry> = []
     /// Paths that need items, whether the caller makes them next, the number of the search, and whether the search has no more paths.
     pub paths: Vec<str> = []
-    pub fetch: bool = false
-    pub hunt_id: u64 = 0
+    hunt_id: u64 = 0
+    /// The thread that makes items, how many it was asked for, how many were taken, and for which search.
+    pub maker: u64 = 0
+    asked_for: u64 = 0
+    taken: u64 = 0
+    made_for: u64 = 0
     all_listed: bool = false
-    fetching: bool = false
     subfolders: Vec<str> = []
 }
 
@@ -679,8 +689,9 @@ pub fn event(mut s: State, ev: u64, arg: u64, _sender: u64, args: u64) needs { s
             grid_width(c, s.nav_w)
             s.nav_save = 10
         }
-        22 => { s.type_in = 0; search(mut s) }
-        43 => s.type_in = 4
+        22 => { s.type_in = 0; s.typed = box_text(s); search(mut s) }
+        // The ticks look at the text, since this event is lost while another one runs. It only wakes them.
+        43 => {}
         23 => rename_key(mut s, args)
         24 => rename_done(mut s, true)
         25 => { let p = s.subfolders[arg].clone(); go(mut s, p) }
@@ -1050,7 +1061,7 @@ priv fn show_place(mut s: State, place: str) -> bool needs { std.Unsafe, Os } {
     winda.sys.release(base)
     winda.sys.release(src)
     winda.ui.set_s(s.win, winda.api.WINDOW, winda.api.WINDOW_PUT_TITLE, t(s, "$name - File Explorer", "$name — Eksplorator plików"))
-    winda.ui.set_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_PUT_TEXT, "")
+    if !s.keep_text { winda.ui.set_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_PUT_TEXT, ""); s.typed = "" }
     winda.ui.set_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_PUT_PLACEHOLDER_TEXT, t(s, "Search $name", "Przeszukaj: $name"))
     crumbs(mut s)
     header(s)
@@ -1883,9 +1894,15 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
             let line = winda.ui.child(r, 7)
             winda.ui.show(line, !ends_group(s, n))
             winda.sys.release(line)
-            let dims = if s.items[n].folder { "" } else { winda.shell.shown(item, winda.shell.COL_DIMENSIONS) }
+            // Asking a picture for its size can take a second, so results go by the ending of the name.
+            let art = s.query != "" && [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tif", ".tiff", ".heic", ".avif", ".svg"].any { x => low.ends_with(x) }
+            let dims = if s.items[n].folder { "" } else if s.query != "" { if art { "?" } else { "" } } else { winda.shell.shown(item, winda.shell.COL_DIMENSIONS) }
             // Text files show no type, and pictures show it in the middle, over their dimensions.
             let plain = s.items[n].folder || dims != "" || low.ends_with(".txt") || low.ends_with(".csv")
+            // The folder of a picture or a folder stands next to its name.
+            let room = std.num.max((own - 98.0) / 3.0, 60.0) - (if s.boxes { 26.0 } else { 0.0 }) - 12.0
+            winda.ui.set_f(name, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_MAX_WIDTH, if s.query != "" && plain { room } else { 99999.0 })
+            winda.ui.set(name, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HORIZONTAL_ALIGNMENT, if s.query != "" && plain { 0 } else { 3 })
             let more = winda.ui.child(r, 8)
             winda.ui.show(more, s.query != "")
             if s.query != "" { for i in 2..7 { let c = winda.ui.child(r, i); winda.ui.show(c, false); winda.sys.release(c) }; found_facts(s, more, n, own, plain, size) }
@@ -1899,7 +1916,7 @@ priv fn fill_row(mut s: State, container: u64, n: u64) needs { std.Unsafe, Os } 
             }
         }
         winda.ui.set_f(img, winda.api.FRAMEWORK_ELEMENT, winda.api.FRAMEWORK_ELEMENT_PUT_HEIGHT, px)
-        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, icon(mut s, item, px))
+        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, icon(mut s, item, px, if s.query != "" { s.items[n].icon } else { winda.shell.NO_ICON }))
         if px > 16.0 { s.thumbs.push(n) }
     }
     winda.sys.release(name)
@@ -1921,11 +1938,15 @@ priv fn found_facts(s: State, g: u64, n: u64, own: f64, plain: bool, size: str) 
     if hit.1 > hit.0 {
         let w = widths_of([name[0..hit.0].clone(), name[0..hit.1].clone()], 15)
         margins(mark, 70.0 + past + w[0], 3.0, 0.0)
-        winda.ui.width(mark, w[1] - w[0] + 4.0)
+        // No mark on what is cut off
+        let end_at = if plain { std.num.min(w[1], part - past - 12.0) } else { w[1] }
+        if end_at <= w[0] { winda.ui.show(mark, false) } else { winda.ui.width(mark, end_at - w[0] + 4.0) }
     }
     winda.sys.release(mark)
-    let place = winda.shell.shown(item, winda.shell.COL_FOLDER)
-    let date = winda.shell.shown(item, winda.shell.COL_DATE)
+    let facts = winda.shell.quick(item)
+    let place = winda.shell.shown_in(facts, winda.shell.COL_FOLDER)
+    let date = winda.shell.shown_in(facts, winda.shell.COL_DATE)
+    winda.sys.release(facts)
     fact(g, 1, title(s, winda.shell.COL_DATE), if plain { date.clone() } else { "" })
     fact(g, 4, title(s, winda.shell.COL_TYPE), if plain { "" } else { s.items[n].type_name.clone() })
     fact(g, 5, title(s, if plain { winda.shell.COL_SIZE } else { winda.shell.COL_DATE }), if plain { size.clone() } else { date })
@@ -4654,7 +4675,7 @@ priv fn pace(s: State, each: u64) needs { std.Unsafe, Os } {
 /// After 3 seconds without events, pointer moves or work the timer ticks every 160 ms instead of 40, which saves processor time.
 priv fn rest(mut s: State) needs { std.Unsafe, Os } {
     let at = pointer_at()
-    let busy = at != s.still_at || down(1) || down(2) || s.dirty > 0 || s.redraw || s.focus || s.next != "" || s.thumbs.len() > 0 || s.icon_todo.len() > 0 || s.search_todo.len() > 0 || s.hunting || s.type_in > 0 || s.await_tiles > 0 || s.view_in > 0 || s.rename_at.is_some() || s.tip_in > 0 || s.nav_seek
+    let busy = at != s.still_at || down(1) || down(2) || s.dirty > 0 || s.redraw || s.focus || s.next != "" || s.thumbs.len() > 0 || s.art_name != "" || s.icon_todo.len() > 0 || s.search_todo.len() > 0 || s.hunting || s.type_in > 0 || s.await_tiles > 0 || s.view_in > 0 || s.rename_at.is_some() || s.tip_in > 0 || s.nav_seek
     s.still_at = at
     if busy { wake(mut s); return }
     if s.slow || s.timer == 0 { return }
@@ -4711,8 +4732,8 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
     if s.redraw { s.redraw = false; refill(mut s) } else if s.focus { s.focus = s.rename_at is .None && !focus_list(s) }
     // After the refill above, so that the rows it makes are filled on the next tick, when they exist.
     if s.next != "" { let p = std.mem.take(mut s.next); go_now(mut s, p); let n = std.mem.take(mut s.next_pick); if n != "" { select_name(mut s, n); } }
-    if s.type_in > 0 { s.type_in -= 1; if s.type_in == 0 { search(mut s) } }
-    if s.hunting { hunt(mut s) }
+    typing(mut s)
+    if s.hunting && s.type_in == 0 { hunt(mut s) }
     if s.search_todo.len() > 0 { search_step(mut s); return }
     if s.watch != 0 && winda.sys.Api.wait(s.watch, 0) == 0 {
         let _ = winda.sys.Api.watch_next(s.watch)
@@ -4726,23 +4747,42 @@ priv fn tick(mut s: State) needs { std.Unsafe, Os } {
         let at = pane_place(s)
         if at != s.view_at { s.view_at = at; winda.shell.view_move(s.viewer, at) }
     }
-    if (try s.thumbs.pop()).ok() is .Some(i) { thumbnail(mut s, i) }
+    if s.thumbs.len() > 0 || s.art_name != "" { thumbnail(mut s) }
     icon_step(mut s)
 }
 
-priv fn thumbnail(mut s: State, i: u64) needs { std.Unsafe, Os } {
-    if i >= s.items.len() || mode(s) == DETAILS { return }
-    let r = item_root(s, i)
-    if r == 0 { return }
-    let img = winda.ui.child(r, 0)
-    let px = ((if mode(s) == HOME_PAGE { 24.0 } else { tile_px(mode(s)) }) * s.scale).to_u32()
-    if (if mode(s) == HOME_PAGE || s.items[i].folder { winda.shell.picture(s.items[i].item, px, false) } else { winda.shell.thumbnail(s.items[i].item, px) }) is .Some(p) {
-        let src = winda.ui.image_source(p)
-        winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, src)
-        winda.sys.release(src)
+priv fn thumbnail(mut s: State) needs { std.Unsafe, Os } {
+    let state = winda.shell.art_state(s.artist)
+    if state == 2 {
+        let p = winda.shell.art_take(s.artist)
+        let i = s.art_for
+        // The list may have changed since.
+        if p is .Some(q) {
+            let src = winda.ui.image_source(q)
+            let r = if i < s.items.len() && mode(s) != DETAILS && winda.shell.full_name(s.items[i].item) == s.art_name { item_root(s, i) } else { 0 }
+            if r != 0 {
+                let img = winda.ui.child(r, 0)
+                winda.ui.set(img, winda.api.IMAGE, winda.api.IMAGE_PUT_SOURCE, src)
+                winda.sys.release(img)
+                winda.sys.release(r)
+            }
+            winda.sys.release(src)
+        }
+        s.art_name = ""
     }
-    winda.sys.release(img)
-    winda.sys.release(r)
+    if state == 1 { return }
+    while (try s.thumbs.pop()).ok() is .Some(i) {
+        if i >= s.items.len() || mode(s) == DETAILS { continue }
+        // The row was scrolled away.
+        let r = item_root(s, i)
+        if r == 0 { continue }
+        winda.sys.release(r)
+        let px = ((if mode(s) == HOME_PAGE { 24.0 } else { tile_px(mode(s)) }) * s.scale).to_u32()
+        s.art_for = i
+        s.art_name = winda.shell.full_name(s.items[i].item)
+        winda.shell.art_ask(s.artist, s.art_name, px, mode(s) == HOME_PAGE || s.items[i].folder)
+        return
+    }
 }
 
 /// Opens the preview (1) or the details (2) at the side; 0 closes it.
@@ -5177,6 +5217,7 @@ priv fn drop_search(mut s: State) needs { std.Unsafe, Os } {
     s.hunting = false
     s.stale = false
     s.hunt_id += 1
+    winda.shell.make_skip(s.maker)
     s.paths = []
     s.hits = 0
     for e in s.waiting { winda.sys.release(e.item) }
@@ -5228,12 +5269,22 @@ priv fn close_search(mut s: State) needs { std.Unsafe, Os } {
     let _ = show_place(mut s, here)
 }
 
+priv fn box_text(s: State) -> str needs { std.Unsafe, Os } { winda.ui.get_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_GET_TEXT) }
+
+/// Searches once nobody typed for a fifth of a second.
+priv fn typing(mut s: State) needs { std.Unsafe, Os } {
+    let now = box_text(s)
+    if now != s.typed { s.typed = now; s.type_in = 5; wake(mut s); return }
+    if s.type_in > 0 { s.type_in -= 1; if s.type_in == 0 { search(mut s) } }
+}
+
 /// Looks for the text in the search box. This runs while one types, as in File Explorer.
 priv fn search(mut s: State) needs { std.Unsafe, Os } {
-    let q = winda.ui.get_s(el(s, "Search"), winda.api.AUTO_SUGGEST_BOX, winda.api.AUTO_SUGGEST_BOX_GET_TEXT).trim()
+    let q = s.typed.trim()
     if q == "" {
         // The box keeps the keyboard.
-        if s.query != "" { close_search(mut s); s.focus = false }
+        // Letters typed in the meantime stay.
+        if s.query != "" { s.keep_text = true; close_search(mut s); s.keep_text = false; s.focus = false }
         return
     }
     if s.asked == q { return }
@@ -5250,6 +5301,7 @@ priv fn search(mut s: State) needs { std.Unsafe, Os } {
     s.hunted = 0
     s.met = std.Set.new()
     s.hunt_id += 1
+    winda.shell.make_skip(s.maker)
     s.paths = []
     s.hits = 0
     for e in s.waiting { winda.sys.release(e.item) }
@@ -5301,14 +5353,19 @@ priv const MOST_HITS: u64 = 5000
 /// Takes hits from the search. Making their items lets the shell handle messages, so the caller does that while the state is back in its place.
 /// Otherwise a click in the meantime would be lost.
 priv fn hunt(mut s: State) needs { std.Unsafe, Os } {
-    // A tick that came while items are made would make the same ones again.
-    if s.fetching { return }
+    if s.maker == 0 { return }
+    if s.asked_for > 0 {
+        let got = winda.shell.make_take(s.maker, s.taken)
+        s.taken = got.1
+        for x in got.0 { if s.made_for == s.hunt_id { s.waiting.push(copy_entry(x)) } else { winda.sys.release(x.item) } }
+        if s.taken == s.asked_for { s.asked_for = 0 }
+    }
     let state = winda.search.progress(s.job)
     let old: (bool, u64) = if s.old_job != 0 { winda.search.progress(s.old_job) } else { (true, 0) }
     s.hits = std.num.max(state.1, old.1)
     s.hunted += 1
     let have = s.waiting.len() + (if s.stale { 0 } else { s.items.len() })
-    if have >= MOST_HITS { s.paths = []; s.all_listed = true } else {
+    if have >= MOST_HITS { s.paths = []; s.all_listed = true } else if s.asked_for == 0 {
         s.all_listed = state.0 && old.0
         // The saved list first, as it is there at once. The new one adds what it lacks, and items that are gone cannot be made.
         for j in [s.old_job, s.job] {
@@ -5319,34 +5376,14 @@ priv fn hunt(mut s: State) needs { std.Unsafe, Os } {
         // Hidden hits may have filled all 200 places, so only a take without hits is the last.
         if s.all_listed && s.paths.len() == 0 && (winda.search.untaken(s.job) || s.old_job != 0 && winda.search.untaken(s.old_job)) { s.all_listed = false }
     }
-    s.fetch = true
-    s.fetching = true
-}
-
-/// Makes items for paths for up to about 25 ms and gives how many paths that took.
-pub fn fetch_items(paths: Vec<str>) -> (Vec<winda.shell.Entry>, u64) needs { std.Unsafe, Os } {
-    let start = std.perf.now_ns()
-    let out: Vec<winda.shell.Entry> = []
-    let n: u64 = 0
-    while n < paths.len() && std.perf.now_ns() - start < 25_000_000 {
-        // Files may be gone since their folder was listed.
-        let item = winda.shell.open(paths[n]) ?? 0
-        n += 1
-        if item == 0 { continue }
-        let x = winda.shell.entry(item)
-        winda.shell.fill(mut x)
-        out.push(x)
+    if s.asked_for == 0 && s.paths.len() > 0 {
+        winda.shell.make_ask(s.maker, s.paths)
+        s.asked_for = s.paths.len()
+        s.taken = 0
+        s.made_for = s.hunt_id
+        s.paths = []
     }
-    (out, n)
-}
-
-/// Shows the items made for the search with the number `id`. Another one may have begun since.
-pub fn fetched(mut s: State, id: u64, items: Vec<winda.shell.Entry>, used: u64) needs { std.Unsafe, Os } {
-    s.fetching = false
-    if s.hunt_id != id || !s.hunting { for x in items { winda.sys.release(x.item) }; return }
-    s.paths = [s.paths[i].clone() for i in used..s.paths.len()]
-    for x in items { s.waiting.push(copy_entry(x)) }
-    if s.all_listed && s.paths.len() == 0 {
+    if s.all_listed && s.asked_for == 0 {
         s.hunting = false
         // The new list has everything now, so the saved one can go.
         if s.old_job != 0 && winda.search.progress(s.job).0 { winda.search.end(s.old_job); s.old_job = 0 }
@@ -5355,15 +5392,28 @@ pub fn fetched(mut s: State, id: u64, items: Vec<winda.shell.Entry>, used: u64) 
     let swap = s.stale && (s.waiting.len() > 0 || !s.hunting || s.hunted > 8)
     if !swap {
         if s.stale || (s.waiting.len() == 0 && s.hunting) { return }
-        // Drawing the list is the slow part, so later results come twice a second.
-        if s.hunting && s.items.len() > 0 && s.hunted % 12 != 0 { return }
+        // Later results come five times a second, a few rows each time.
+        if s.hunting && s.items.len() > 0 && s.hunted % 5 != 0 { return }
     }
     if swap { s.stale = false; take_items(mut s, []) }
+    let had = s.items.len()
+    let wide = tile_width(s, CONTENT)
     for x in std.mem.take(mut s.waiting) { s.items.push(copy_entry(x)) }
-    fill_list(mut s, swap)
+    if swap || had == 0 || s.items.len() == had || mode(s) != CONTENT || tile_width(s, CONTENT) != wide { fill_list(mut s, swap) } else { add_rows(mut s, had) }
 }
 
-priv fn copy_entry(e: winda.shell.Entry) -> winda.shell.Entry { winda.shell.Entry { item: e.item, name: e.name.clone(), folder: e.folder, hidden: e.hidden, size: e.size, date: e.date, type_name: e.type_name.clone() } }
+/// Adds rows for the items from number `had` on. Filling the rows that are there already again would take about 50 ms.
+priv fn add_rows(mut s: State, had: u64) needs { std.Unsafe, Os } {
+    let v = winda.ui.items(view_el(s))
+    for i in had..s.items.len() { let b = winda.ui.box_index(i); winda.ui.append(v, b); winda.sys.release(b) }
+    winda.sys.release(v)
+    // The row that was the last gets its line.
+    let r = item_root(s, had - 1)
+    if r != 0 { let line = winda.ui.child(r, 7); winda.ui.show(line, true); winda.sys.release(line); winda.sys.release(r) }
+    status(s)
+}
+
+priv fn copy_entry(e: winda.shell.Entry) -> winda.shell.Entry { winda.shell.Entry { item: e.item, name: e.name.clone(), folder: e.folder, hidden: e.hidden, size: e.size, date: e.date, type_name: e.type_name.clone(), icon: e.icon } }
 
 /// Searches folders for up to about 30 ms, then lets the window draw.
 priv fn search_step(mut s: State) needs { std.Unsafe, Os } {
